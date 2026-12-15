@@ -32,21 +32,27 @@ text = "Register GlideServiceProvider, mount routes, and generate signed preset 
 lang = "rust"
 code = """
 use laravel::Application;
-use laravel_rust_glide::{GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes};
+use laravel_rust_glide::{
+    GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes_from_config,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = GlideConfig::default();
-    config.sign_key = Some("example-secret-key".to_owned());
-    config = config
+    let mut glide_config = GlideConfig::default();
+    glide_config.sign_key = Some(
+        std::env::var("GLIDE_SIGN_KEY").unwrap_or_else(|_| "replace-with-env-secret".to_owned()),
+    );
+    glide_config = glide_config
         .with_default("fm", "webp")
         .with_preset("thumb", params_from([("w", "200"), ("h", "200"), ("fit", "crop")]));
 
-    let signed = GlideUrl::from_config(&config)?.preset("avatars/cat.png", "thumb")?;
+    let signed = GlideUrl::from_config(&glide_config)?.preset("avatars/cat.png", "thumb")?;
     println!("{signed}");
 
+    let route_config = glide_config.clone();
     let _builder = Application::configure()
+        .with_config(move |config, _| { config.set(glide_config); })
         .with_providers(|providers| { providers.add(GlideServiceProvider); })
-        .with_routing(|routing, _| { routing.routes(|route| routes(route, "/img")); });
+        .with_routing(move |routing, _| { routing.routes(move |route| routes_from_config(route, &route_config)); });
     Ok(())
 }
 """

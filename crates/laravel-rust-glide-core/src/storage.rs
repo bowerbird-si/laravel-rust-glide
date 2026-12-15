@@ -1,22 +1,36 @@
-//! Storage abstraction for source, cache, and watermark disks, with in-memory and confined local implementations.
+//! Storage abstraction for source, cache, and watermark disks, with in-memory and capability-confined local implementations.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
+
+use cap_std::ambient_authority;
+use cap_std::fs::Dir;
 
 use crate::error::GlideError;
 use crate::path::sanitize_relative_path;
 
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 /// Metadata returned for a cached or stored image file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FileMetadata {
     /// File length in bytes.
     pub size: u64,
     /// Optional last-modified timestamp.
     pub last_modified: Option<SystemTime>,
+}
+
+impl FileMetadata {
+    /// Constructs a [`FileMetadata`] instance.
+    #[must_use]
+    pub const fn new(size: u64, last_modified: Option<SystemTime>) -> Self {
+        Self { size, last_modified }
+    }
 }
 
 /// Synchronous storage backend used by framework-free [`crate::Server`] instances.
@@ -32,16 +46,17 @@ pub trait Storage: Send + Sync {
     /// Writes `bytes` to `path`, creating parent directories as needed.
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), GlideError>;
 
-    /// Recursively deletes the directory at `path` (used by `Server::delete_cache`).
+    /// Deletes cached variant files directly inside the leaf cache folder `path`.
+    ///
+    /// To prevent accidental deletion of unrelated sibling sources, implementations must delete
+    /// only direct files within `path` and remove `path` itself only when empty (never recursively
+    /// deleting nested source subdirectories).
     fn delete_dir(&self, path: &str) -> Result<(), GlideError>;
 
     /// Returns file metadata (size and optional last-modified timestamp).
     fn metadata(&self, path: &str) -> Result<FileMetadata, GlideError> {
         let data = self.read_bounded(path, usize::MAX)?;
-        Ok(FileMetadata {
-            size: data.len() as u64,
-            last_modified: None,
-        })
+        Ok(FileMetadata::new(data.len() as u64, None))
     }
 }
 
@@ -67,10 +82,14 @@ impl Storage for NoStorage {
     }
 }
 
+type MemoryFileMap = BTreeMap<String, (Vec<u8>, SystemTime)>;
+
 /// Thread-safe in-memory [`Storage`] backend for tests and framework-free usage.
-#[derive(Debug, Default)]
+///
+/// Cloning a `MemoryStorage` shares the underlying in-memory store.
+#[derive(Clone, Debug, Default)]
 pub struct MemoryStorage {
-    files: RwLock<BTreeMap<String, (Vec<u8>, SystemTime)>>,
+    files: Arc<RwLock<MemoryFileMap>>,
 }
 
 impl MemoryStorage {
@@ -131,7 +150,14 @@ impl Storage for MemoryStorage {
             .files
             .write()
             .map_err(|_| GlideError::Filesystem("memory storage lock poisoned".to_owned()))?;
-        guard.retain(|k, _| k != &clean && !k.starts_with(&prefix));
+        // Remove only direct child entries under `clean/` so nested source subtrees are untouched.
+        guard.retain(|k, _| {
+            if let Some(rest) = k.strip_prefix(&prefix) {
+                rest.contains('/')
+            } else {
+                true
+            }
+        });
         Ok(())
     }
 
@@ -144,32 +170,29 @@ impl Storage for MemoryStorage {
         let Some((bytes, mtime)) = guard.get(&clean) else {
             return Err(GlideError::FileNotFound(clean));
         };
-        Ok(FileMetadata {
-            size: bytes.len() as u64,
-            last_modified: Some(*mtime),
-        })
+        Ok(FileMetadata::new(bytes.len() as u64, Some(*mtime)))
     }
 }
 
-/// Root-confined local filesystem [`Storage`] backend.
+/// Capability-confined local filesystem [`Storage`] backend backed by `cap-std`.
 ///
-/// Rejects path traversal, absolute paths, and symbolic links escaping the configured root directory.
-#[derive(Clone, Debug)]
+/// Holds an open directory handle for the root directory and performs every read, write, atomic
+/// rename, and cache-folder cleanup relative to that handle, preventing TOCTOU symlink and rename
+/// escapes outside the root and publishing cache writes atomically.
+#[derive(Debug)]
 pub struct LocalStorage {
+    dir: Dir,
     root: PathBuf,
 }
 
 impl LocalStorage {
-    /// Creates a local storage rooted at `root`. The directory must exist.
+    /// Creates a local storage confined to `root`. The directory must exist.
     pub fn new(root: impl AsRef<Path>) -> Result<Self, GlideError> {
-        let canonical = fs::canonicalize(root.as_ref())
+        let canonical = std::fs::canonicalize(root.as_ref())
             .map_err(|e| GlideError::InvalidConfig(format!("local storage root is not accessible: {e}")))?;
-        if !canonical.is_dir() {
-            return Err(GlideError::InvalidConfig(
-                "local storage root must be a directory".to_owned(),
-            ));
-        }
-        Ok(Self { root: canonical })
+        let dir = Dir::open_ambient_dir(&canonical, ambient_authority())
+            .map_err(|e| GlideError::InvalidConfig(format!("local storage root could not be opened: {e}")))?;
+        Ok(Self { dir, root: canonical })
     }
 
     /// Returns the canonical root directory path.
@@ -178,12 +201,12 @@ impl LocalStorage {
         &self.root
     }
 
-    fn resolve_confined(&self, rel: &str, must_exist: bool) -> Result<PathBuf, GlideError> {
+    fn clean_rel(rel: &str) -> Result<PathBuf, GlideError> {
         if rel.starts_with('/') {
             return Err(GlideError::InvalidPath("absolute path not allowed".to_owned()));
         }
         let clean = sanitize_relative_path(rel, false)?;
-        let rel_path = Path::new(&clean);
+        let rel_path = PathBuf::from(&clean);
         for component in rel_path.components() {
             if !matches!(component, Component::Normal(_)) {
                 return Err(GlideError::InvalidPath(
@@ -191,53 +214,39 @@ impl LocalStorage {
                 ));
             }
         }
+        Ok(rel_path)
+    }
+}
 
-        // Walk each component from canonical root, rejecting any symlink escape.
-        let mut cursor = self.root.clone();
-        for component in rel_path.components() {
-            cursor.push(component);
-            if let Ok(meta) = fs::symlink_metadata(&cursor) {
-                if meta.file_type().is_symlink() {
-                    let target = fs::canonicalize(&cursor)
-                        .map_err(|_| GlideError::InvalidPath("broken or unreadable symlink".to_owned()))?;
-                    if !target.starts_with(&self.root) {
-                        return Err(GlideError::InvalidPath(
-                            "symlink escapes configured storage root".to_owned(),
-                        ));
-                    }
-                }
-            } else if must_exist {
-                return Err(GlideError::FileNotFound(clean));
-            }
+fn map_cap_io_err(err: std::io::Error, path: &str, context: &str) -> GlideError {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => GlideError::FileNotFound(path.to_owned()),
+        std::io::ErrorKind::PermissionDenied => {
+            GlideError::InvalidPath(format!("path rejected by directory confinement: {err}"))
         }
-
-        if must_exist {
-            let canonical = fs::canonicalize(&cursor).map_err(|_| GlideError::FileNotFound(clean))?;
-            if !canonical.starts_with(&self.root) {
-                return Err(GlideError::InvalidPath(
-                    "resolved path escapes configured storage root".to_owned(),
-                ));
-            }
-            Ok(canonical)
-        } else {
-            Ok(cursor)
-        }
+        _ => GlideError::Filesystem(format!("{context} `{path}`: {err}")),
     }
 }
 
 impl Storage for LocalStorage {
     fn exists(&self, path: &str) -> Result<bool, GlideError> {
-        match self.resolve_confined(path, true) {
-            Ok(full) => Ok(full.is_file()),
-            Err(GlideError::FileNotFound(_)) => Ok(false),
-            Err(err) => Err(err),
+        let rel = Self::clean_rel(path)?;
+        match self.dir.metadata(&rel) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(map_cap_io_err(err, path, "Could not stat")),
         }
     }
 
     fn read_bounded(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, GlideError> {
-        let full = self.resolve_confined(path, true)?;
-        let meta = fs::metadata(&full)
-            .map_err(|e| GlideError::Filesystem(format!("Could not read metadata: {e}")))?;
+        let rel = Self::clean_rel(path)?;
+        let file = self
+            .dir
+            .open(&rel)
+            .map_err(|err| map_cap_io_err(err, path, "Could not read the image"))?;
+        let meta = file
+            .metadata()
+            .map_err(|err| map_cap_io_err(err, path, "Could not inspect metadata"))?;
         if !meta.is_file() {
             return Err(GlideError::FileNotFound(path.to_owned()));
         }
@@ -247,12 +256,10 @@ impl Storage for LocalStorage {
                 meta.len()
             )));
         }
-        let file = fs::File::open(&full)
-            .map_err(|e| GlideError::Filesystem(format!("Could not read the image `{path}`: {e}")))?;
         let mut buf = Vec::new();
         file.take((max_bytes as u64).saturating_add(1))
             .read_to_end(&mut buf)
-            .map_err(|e| GlideError::Filesystem(format!("Could not read the image `{path}`: {e}")))?;
+            .map_err(|err| map_cap_io_err(err, path, "Could not read the image"))?;
         if buf.len() > max_bytes {
             return Err(GlideError::LimitExceeded(format!(
                 "file size exceeds maximum {max_bytes} bytes"
@@ -262,50 +269,77 @@ impl Storage for LocalStorage {
     }
 
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), GlideError> {
-        let full = self.resolve_confined(path, false)?;
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| GlideError::Filesystem(format!("Could not create cache directory: {e}")))?;
-            let canonical_parent = fs::canonicalize(parent)
-                .map_err(|e| GlideError::Filesystem(format!("Could not verify cache directory: {e}")))?;
-            if !canonical_parent.starts_with(&self.root) {
-                return Err(GlideError::InvalidPath(
-                    "cache directory escapes configured storage root".to_owned(),
-                ));
-            }
+        let rel = Self::clean_rel(path)?;
+        let parent = rel.parent().unwrap_or_else(|| Path::new(""));
+        if !parent.as_os_str().is_empty() {
+            self.dir
+                .create_dir_all(parent)
+                .map_err(|err| map_cap_io_err(err, path, "Could not create directory for"))?;
         }
-        fs::write(&full, bytes)
-            .map_err(|e| GlideError::Filesystem(format!("Could not write the image `{path}`: {e}")))
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(".glide-tmp-{}-{seq}", std::process::id());
+        let tmp_rel = if parent.as_os_str().is_empty() {
+            PathBuf::from(&tmp_name)
+        } else {
+            parent.join(&tmp_name)
+        };
+
+        if let Err(err) = self.dir.write(&tmp_rel, bytes) {
+            let _ = self.dir.remove_file(&tmp_rel);
+            return Err(map_cap_io_err(err, path, "Could not write the image"));
+        }
+
+        if let Err(err) = self.dir.rename(&tmp_rel, &self.dir, &rel) {
+            let _ = self.dir.remove_file(&tmp_rel);
+            return Err(map_cap_io_err(err, path, "Could not publish the image"));
+        }
+        Ok(())
     }
 
     fn delete_dir(&self, path: &str) -> Result<(), GlideError> {
-        let full = match self.resolve_confined(path, true) {
-            Ok(p) => p,
-            Err(GlideError::FileNotFound(_)) => return Ok(()),
-            Err(e) => return Err(e),
+        let rel = Self::clean_rel(path)?;
+        let subdir = match self.dir.open_dir(&rel) {
+            Ok(d) => d,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(map_cap_io_err(err, path, "Could not open cache directory")),
         };
-        if full == self.root {
-            return Err(GlideError::InvalidPath(
-                "refusing to delete storage root".to_owned(),
-            ));
+
+        let mut has_nested_dir = false;
+        let entries = subdir
+            .entries()
+            .map_err(|err| map_cap_io_err(err, path, "Could not list cache directory"))?;
+        for entry in entries {
+            let entry = entry.map_err(|err| map_cap_io_err(err, path, "Could not read cache entry"))?;
+            let ftype = entry
+                .file_type()
+                .map_err(|err| map_cap_io_err(err, path, "Could not inspect cache entry"))?;
+            if ftype.is_dir() {
+                has_nested_dir = true;
+                continue;
+            }
+            let name = entry.file_name();
+            subdir
+                .remove_file(&name)
+                .map_err(|err| map_cap_io_err(err, path, "Could not remove cached file"))?;
         }
-        if full.is_dir() {
-            fs::remove_dir_all(&full)
-                .map_err(|e| GlideError::Filesystem(format!("Could not delete cache: {e}")))?;
-        } else if full.is_file() {
-            fs::remove_file(&full)
-                .map_err(|e| GlideError::Filesystem(format!("Could not delete cache: {e}")))?;
+
+        if !has_nested_dir {
+            let _ = self.dir.remove_dir(&rel);
         }
         Ok(())
     }
 
     fn metadata(&self, path: &str) -> Result<FileMetadata, GlideError> {
-        let full = self.resolve_confined(path, true)?;
-        let meta = fs::metadata(&full)
-            .map_err(|e| GlideError::Filesystem(format!("Could not read metadata: {e}")))?;
-        Ok(FileMetadata {
-            size: meta.len(),
-            last_modified: meta.modified().ok(),
-        })
+        let rel = Self::clean_rel(path)?;
+        let meta = self
+            .dir
+            .metadata(&rel)
+            .map_err(|err| map_cap_io_err(err, path, "Could not stat"))?;
+        let last_modified = meta.modified().ok().map(cap_time_to_system_time);
+        Ok(FileMetadata::new(meta.len(), last_modified))
     }
+}
+
+fn cap_time_to_system_time(time: cap_std::time::SystemTime) -> SystemTime {
+    time.into_std()
 }

@@ -17,29 +17,35 @@ laravel-rust-glide = { git = "https://github.com/bowerbird-si/laravel-rust-glide
 
 ```rust
 use laravel::Application;
-use laravel_rust_glide::{GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes};
+use laravel_rust_glide::{
+    GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes_from_config,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = GlideConfig::default();
-    config.sign_key = Some("example-secret-key".to_owned());
-    config = config
-        .with_default("fm", "webp")
-        .with_preset(
-            "thumb",
-            params_from([("w", "200"), ("h", "200"), ("fit", "crop")]),
-        );
+    let mut glide_config = GlideConfig::default();
+    glide_config.sign_key = Some(
+        std::env::var("GLIDE_SIGN_KEY").unwrap_or_else(|_| "replace-with-env-secret".to_owned()),
+    );
+    glide_config = glide_config.with_default("fm", "webp").with_preset(
+        "thumb",
+        params_from([("w", "200"), ("h", "200"), ("fit", "crop")]),
+    );
 
-    let url_helper = GlideUrl::from_config(&config)?;
+    let url_helper = GlideUrl::from_config(&glide_config)?;
     let signed_url = url_helper.preset("avatars/cat.png", "thumb")?;
     println!("Signed Glide URL: {signed_url}");
 
+    let route_config = glide_config.clone();
     let _builder = Application::configure()
+        .with_config(move |config, _| {
+            config.set(glide_config);
+        })
         .with_providers(|providers| {
             providers.add(GlideServiceProvider);
         })
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
-                routes(route, "/img");
+        .with_routing(move |routing, _| {
+            routing.routes(move |route| {
+                routes_from_config(route, &route_config);
             });
         });
 
@@ -65,12 +71,12 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-- **`signature.hmac`:** Signs URLs with HMAC-SHA256 and verifies every signature in constant time by default (`SignatureAlgorithm::HmacSha256`). Opt into `SignatureAlgorithm::LegacyMd5` (also verified in constant time) when verifying existing Glide 4.x URLs during migration.
-- **`api.encoder.unsupported-formats`:** Encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF (with the `avif` Cargo feature) via `laravel-rust-image-core`. Requests for `tiff`, `heic`, or `jxl` return `GlideError::UnsupportedFormat`.
-- **`api.encoder.progressive-interlace`:** `fm=pjpg` writes a standard baseline JPEG (`image/jpeg`, `.jpg` cache extension).
-- **`api.decoder.shrink-on-load`:** Decodes through `laravel-rust-image-core` under pre-decode dimension, pixel, and byte caps without native libjpeg or Imagick FFI.
+- **`signature.hmac`:** Signs URLs with HMAC-SHA256 and verifies every signature in constant time by default (`SignatureAlgorithm::HmacSha256`). Opt into `SignatureAlgorithm::LegacyMd5` (also verified in constant time) when verifying existing Glide 4.x URLs during migration; note that `Params` sorts keys lexically (rather than PHP numeric-key `ksort`) and `url::Url` normalizes explicit default ports (`:80` / `:443`).
+- **`api.encoder.unsupported-formats`:** Glide's format resolver encodes JPEG, PNG, GIF, WebP, and optional AVIF (with the `avif` Cargo feature) via `laravel-rust-image-core`. Requests for `tiff`, `heic`, or `jxl` return `GlideError::UnsupportedFormat`, and accepted `q=0` encodes at codec minimum quality `1`.
+- **`api.encoder.progressive-interlace`:** `fm=pjpg` writes a standard baseline JPEG (`image/jpeg`, `.jpg` cache extension), and direct `Api::run` `interlace` on JPEG, PNG, and GIF is omitted.
+- **`api.decoder.shrink-on-load`:** Omitted (including PHP's GD pre-orientation resize optimization); decoding runs through `laravel-rust-image-core` under explicit pre-decode dimension, pixel, and byte caps without native libjpeg or Imagick FFI.
 - **`server.temp-dir`:** Pure-Rust EXIF orientation decoding reads from memory and does not require a temporary directory on disk.
-- **Pixel-engine tolerances:** Resampling kernels, lossy JPEG/WebP quantization, and GD filter formulas produce small channel-level pixel differences compared to PHP GD; all 153 conformance cases assert exact dimensions, MIME types, and bounded per-channel pixel tolerances in `tests/conformance.rs`.
+- **Pixel-engine tolerances:** Helper, signature, server path, and error fixtures assert exact outputs and errors, while image-rendering fixtures assert exact dimensions, MIME types, and tight per-channel pixel tolerances in `tests/conformance.rs` (`0` for most lossless and filter transforms, `1–4` for GD alpha/rounding/GIF palette differences, and wider boundary tolerances for lossy JPEG/WebP seams with `<= 12` on interior quadrant samples).
 
 ## Installation and configuration
 
@@ -86,7 +92,7 @@ See the [guide](docs/index.md).
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-48 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+54 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

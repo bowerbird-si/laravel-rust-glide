@@ -1979,12 +1979,14 @@ name = "laravel-rust-glide"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "futures-util",
  "laravel-rust",
  "laravel-rust-glide-core",
  "laravel-rust-image-core",
  "tempfile",
  "tokio",
  "url",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1992,6 +1994,7 @@ name = "laravel-rust-glide-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cap-std",
  "hmac",
  "image",
  "laravel-rust-image-core",

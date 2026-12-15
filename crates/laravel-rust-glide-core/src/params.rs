@@ -1,11 +1,61 @@
-//! Manipulation parameter maps and PHP-compatible `http_build_query` serialization.
+//! Manipulation parameter maps, bounded query parsing, and PHP-compatible `http_build_query` serialization.
 
 use std::collections::BTreeMap;
+
+use crate::error::GlideError;
+use crate::limits::SecurityLimits;
 
 /// Ordered map of Glide manipulation query parameters (`k -> v`).
 ///
 /// Uses `BTreeMap` so serialization and hashing are deterministic across runs.
 pub type Params = BTreeMap<String, String>;
+
+/// Parses a raw URL query string into a [`Params`] map while enforcing [`SecurityLimits`].
+///
+/// Bounds the raw query string byte length (`max_query_bytes`), counts every wire-level pair
+/// (including duplicates) against `max_params`, enforces `max_param_value_bytes` per field, and
+/// rejects duplicate `s` (signature) fields with [`GlideError::InvalidSignature`].
+pub fn parse_query_string(raw_query: Option<&str>, limits: &SecurityLimits) -> Result<Params, GlideError> {
+    let mut params = Params::new();
+    let Some(query) = raw_query else {
+        return Ok(params);
+    };
+    if query.is_empty() {
+        return Ok(params);
+    }
+    if query.len() > limits.max_query_bytes {
+        return Err(GlideError::LimitExceeded(format!(
+            "query string length {} exceeds maximum {} bytes",
+            query.len(),
+            limits.max_query_bytes
+        )));
+    }
+
+    let mut pair_count = 0usize;
+    let mut seen_signature = false;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        pair_count += 1;
+        if pair_count > limits.max_params {
+            return Err(GlideError::LimitExceeded(format!(
+                "parameter count exceeds maximum {}",
+                limits.max_params
+            )));
+        }
+        if key.len() > 64 || value.len() > limits.max_param_value_bytes {
+            return Err(GlideError::LimitExceeded(format!(
+                "parameter `{key}` exceeds maximum length"
+            )));
+        }
+        if key.as_ref() == "s" {
+            if seen_signature {
+                return Err(GlideError::InvalidSignature);
+            }
+            seen_signature = true;
+        }
+        params.insert(key.into_owned(), value.into_owned());
+    }
+    Ok(params)
+}
 
 /// Encodes a single query component using PHP's default `PHP_QUERY_RFC1738` (`urlencode`) rules.
 ///

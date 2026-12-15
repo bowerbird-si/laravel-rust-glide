@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use laravel_rust_glide_core::{
-    Api, GlideError, LocalStorage, MemoryStorage, Params, SecurityLimits, Server, ServerConfig,
+    Api, FileMetadata, GlideError, LocalStorage, MemoryStorage, Params, SecurityLimits, Server, ServerConfig,
     ServerFactory, Signature, SignatureFactory, Storage as _, UrlBuilderFactory, params_from,
-    resolve_source_path, resolve_watermark_path, validate_cache_path,
+    parse_query_string, resolve_source_path, resolve_watermark_path, validate_cache_path,
 };
 use laravel_rust_image_core::Image;
 
@@ -259,4 +259,205 @@ fn local_storage_blocks_symlink_escape_outside_root() {
         .make_image("escape.png", &Params::new())
         .expect_err("server must block symlink escape");
     assert!(matches!(err, GlideError::InvalidPath(_)));
+}
+
+#[test]
+fn url_builder_rejects_encoded_traversal_and_delimiters_and_encodes_spaces() {
+    let abs = UrlBuilderFactory::create("https://example.test/img", Some("tenant-key")).expect("abs");
+    let rel = UrlBuilderFactory::create("/img", Some("tenant-key")).expect("rel");
+
+    // Encoded dot segments, query, and fragment injection must be rejected before signing.
+    for payload in [
+        "tenant-a/%2e%2e/tenant-b/secret.png",
+        "tenant-a/../secret.png",
+        "tenant-a/photo.png?w=9999",
+        "tenant-a/photo.png#frag",
+        "tenant-a/%2fsecret.png",
+    ] {
+        assert!(
+            matches!(
+                abs.get_url(payload, &Params::new()),
+                Err(GlideError::InvalidPath(_))
+            ),
+            "abs builder must reject {payload:?}"
+        );
+        assert!(
+            matches!(
+                rel.get_url(payload, &Params::new()),
+                Err(GlideError::InvalidPath(_))
+            ),
+            "rel builder must reject {payload:?}"
+        );
+    }
+
+    // Ordinary filenames with spaces must be percent-encoded consistently for both relative and
+    // absolute base URLs and verify against the emitted encoded request path.
+    let sig = Signature::new("tenant-key").expect("sig");
+    let rel_url = rel
+        .get_url("summer photo.jpg", &params_from([("w", "100")]))
+        .expect("rel url");
+    assert!(rel_url.starts_with("/img/summer%20photo.jpg?"));
+    let (rel_path, rel_query) = rel_url.split_once('?').expect("query");
+    let rel_params = parse_query_string(Some(rel_query), &SecurityLimits::default()).expect("parse");
+    sig.validate_request(rel_path, &rel_params)
+        .expect("relative signed space URL verifies");
+
+    let abs_url = abs
+        .get_url("summer photo.jpg", &params_from([("w", "100")]))
+        .expect("abs url");
+    assert!(abs_url.starts_with("https://example.test/img/summer%20photo.jpg?"));
+    let parsed = url::Url::parse(&abs_url).expect("parse url");
+    let abs_params = parse_query_string(parsed.query(), &SecurityLimits::default()).expect("parse");
+    sig.validate_request(parsed.path(), &abs_params)
+        .expect("absolute signed space URL verifies");
+}
+
+#[test]
+fn cache_namespace_isolates_shared_cache_and_leaf_delete_preserves_siblings() {
+    let source_a = MemoryStorage::new();
+    let source_b = MemoryStorage::new();
+    let shared_cache = MemoryStorage::new();
+
+    let mut red = Image::create(12, 12).expect("img");
+    red.fill(laravel_rust_image_core::Color::rgb(220, 20, 20));
+    let mut blue = Image::create(12, 12).expect("img");
+    blue.fill(laravel_rust_image_core::Color::rgb(20, 20, 220));
+
+    source_a
+        .insert("photos/avatar.png", red.to_png().expect("png").into_bytes())
+        .expect("insert a");
+    source_b
+        .insert("photos/avatar.png", blue.to_png().expect("png").into_bytes())
+        .expect("insert b");
+
+    let mut cfg_a = ServerConfig::default();
+    cfg_a.cache_namespace = Some("tenant-a".to_owned());
+    let mut cfg_b = ServerConfig::default();
+    cfg_b.cache_namespace = Some("tenant-b".to_owned());
+
+    let server_a = Server::new(source_a, shared_cache.clone(), cfg_a);
+    let server_b = Server::new(source_b, shared_cache.clone(), cfg_b);
+
+    let params = params_from([("fm", "png")]);
+    let resp_a = server_a
+        .get_image_response("photos/avatar.png", &params)
+        .expect("render a");
+    let resp_b = server_b
+        .get_image_response("photos/avatar.png", &params)
+        .expect("render b");
+
+    let img_a = Image::read(&resp_a.bytes).expect("decode a");
+    let img_b = Image::read(&resp_b.bytes).expect("decode b");
+    assert_eq!(img_a.pick_color(0, 0).expect("px").channels(), [220, 20, 20, 255]);
+    assert_eq!(img_b.pick_color(0, 0).expect("px").channels(), [20, 20, 220, 255]);
+
+    // Deleting cache for directory-like name "photos" must NOT wipe nested "photos/avatar.png".
+    server_a.delete_cache("photos").expect("delete leaf");
+    assert!(
+        server_a
+            .cache_file_exists("photos/avatar.png", &params)
+            .expect("nested sibling preserved")
+    );
+    // Deleting tenant-a's avatar must NOT remove tenant-b's cached avatar.
+    server_a
+        .delete_cache("photos/avatar.png")
+        .expect("delete tenant a");
+    assert!(
+        !server_a
+            .cache_file_exists("photos/avatar.png", &params)
+            .expect("a deleted")
+    );
+    assert!(
+        server_b
+            .cache_file_exists("photos/avatar.png", &params)
+            .expect("b preserved")
+    );
+
+    // Custom cache_path_resolver must refuse delete_cache instead of guessing a parent folder.
+    let mut custom_cfg = ServerConfig::default();
+    custom_cfg.cache_path_resolver = Some(Arc::new(|path, _| Ok(format!("shared/{path}"))));
+    let custom_server = Server::new(MemoryStorage::new(), shared_cache, custom_cfg);
+    assert!(matches!(
+        custom_server.delete_cache("photo.png"),
+        Err(GlideError::CacheDeletionUnsupported)
+    ));
+}
+
+#[test]
+fn cache_extensions_output_budget_decimal_precheck_and_query_limits() {
+    // 1. Optional cache extensions never emit active script/document extensions like .html or .js.
+    let mut ext_cfg = ServerConfig::default();
+    ext_cfg.cache_with_file_extensions = true;
+    let html_cache = ext_cfg
+        .resolve_cache_path("uploads/malicious.html", &Params::new())
+        .expect("cache path");
+    assert!(html_cache.ends_with(".jpg"), "got {html_cache}");
+    let js_cache = ext_cfg
+        .resolve_cache_path("uploads/payload.js", &Params::new())
+        .expect("cache path");
+    assert!(js_cache.ends_with(".jpg"), "got {js_cache}");
+
+    // 2. Output byte cap rejects oversized encoded output BEFORE writing to cache.
+    let source = MemoryStorage::new();
+    let cache = MemoryStorage::new();
+    let png = Image::create(64, 64).expect("img").to_png().expect("png");
+    source.insert("big.png", png.into_bytes()).expect("insert");
+    let mut out_cfg = ServerConfig::default();
+    out_cfg.limits.max_output_bytes = 64;
+    let server = Server::new(source, cache, out_cfg);
+    let params = params_from([("fm", "png")]);
+    assert!(matches!(
+        server.make_image("big.png", &params),
+        Err(GlideError::LimitExceeded(_))
+    ));
+    assert!(!server.cache_file_exists("big.png", &params).expect("not cached"));
+
+    // 3. Decimal, scientific notation, and focal zoom bombs are rejected before decoding.
+    let api = Api::default();
+    for bad_params in [
+        params_from([("w", "10000.5")]),
+        params_from([("w", "1e5")]),
+        params_from([("h", "9999.9")]),
+        params_from([("fit", "crop-50-50-25")]),
+    ] {
+        assert!(
+            matches!(
+                api.run(b"not-an-image", &bad_params),
+                Err(GlideError::LimitExceeded(_))
+            ),
+            "expected pre-decode LimitExceeded for {bad_params:?}"
+        );
+    }
+
+    // 4. Asymmetric source header limits are rejected before pixel allocation.
+    let mut asym_limits = SecurityLimits::default();
+    asym_limits.max_width = 16;
+    asym_limits.max_height = 128;
+    let wide_png = Image::create(32, 8).expect("img").to_png().expect("png");
+    assert!(matches!(
+        Api::new(asym_limits).run(wide_png.to_bytes(), &Params::new()),
+        Err(GlideError::LimitExceeded(_))
+    ));
+
+    // 5. Wire-level duplicate query pairs and duplicate `s` are rejected.
+    let mut q_limits = SecurityLimits::default();
+    q_limits.max_params = 4;
+    assert!(matches!(
+        parse_query_string(Some("a=1&a=2&a=3&a=4&a=5"), &q_limits),
+        Err(GlideError::LimitExceeded(_))
+    ));
+    assert!(matches!(
+        parse_query_string(Some("w=100&s=abc&s=def"), &SecurityLimits::default()),
+        Err(GlideError::InvalidSignature)
+    ));
+    let mut small_q = SecurityLimits::default();
+    small_q.max_query_bytes = 8;
+    assert!(matches!(
+        parse_query_string(Some("w=100&h=200"), &small_q),
+        Err(GlideError::LimitExceeded(_))
+    ));
+
+    // 6. FileMetadata::new constructor works with #[non_exhaustive].
+    let meta = FileMetadata::new(128, None);
+    assert_eq!(meta.size, 128);
 }

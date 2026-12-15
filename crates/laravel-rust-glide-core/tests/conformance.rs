@@ -176,11 +176,18 @@ fn assert_facts_match(id: &str, bytes: &[u8], expected: &Value, tolerance: u8) {
     let got_samples = extract_samples(&img);
     assert_eq!(got_samples.len(), want.samples.len(), "{id}: sample count");
     for (idx, (got, exp)) in got_samples.iter().zip(&want.samples).enumerate() {
+        // Interior quadrant samples (indices 2, 3, 5, 6) are away from 4:2:0 / WebP block seams,
+        // so enforce a tight ceiling even for lossy codec conversions.
+        let effective_tol = if matches!(idx, 2 | 3 | 5 | 6) && tolerance > 12 {
+            12
+        } else {
+            tolerance
+        };
         for ch in 0..4 {
             let diff = got[ch].abs_diff(exp[ch]);
             assert!(
-                diff <= tolerance,
-                "{id}: sample[{idx}] channel {ch} got {:?} expected {:?} (diff {diff} > tol {tolerance})",
+                diff <= effective_tol,
+                "{id}: sample[{idx}] channel {ch} got {:?} expected {:?} (diff {diff} > tol {effective_tol})",
                 got,
                 exp
             );
@@ -189,39 +196,24 @@ fn assert_facts_match(id: &str, bytes: &[u8], expected: &Value, tolerance: u8) {
 }
 
 /// Per-case pixel tolerances for engine differences between PHP GD and pure-Rust `laravel-rust-image-core`.
+///
+/// Almost all lossless and filter transforms match PHP GD with zero channel delta (`0`).
+/// Only GD 7-bit alpha quantization, 3x3 rounding, and lossy codec quantization/chroma seams
+/// receive non-zero tolerances, and interior quadrant samples remain tightly bounded (`<= 12`).
 fn tolerance_for_case(id: &str) -> u8 {
     match id {
-        // Exact lossless integer transforms (0-2 for GD 7-bit alpha quantization: 127 steps vs 255).
-        "bg-hex-red" | "bg-argb-blue" | "bg-named-navy" => 4,
-        "mark-alpha-50" => 4,
-        // Lossy codecs (JPEG 4:2:0 chroma subsampling across 4-quadrant boundary, GIF, WebP).
-        "or-auto-exif6" | "or-invalid-fallback-auto" => 8,
-        "encode-fm-jpg" | "encode-fm-pjpg" => 80,
-        "encode-auto-jpeg" => 12,
-        "encode-fm-gif" | "encode-auto-gif" => 8,
-        "encode-fm-webp" => 48,
-        "encode-auto-webp" => 16,
-        // Resampling boundary / kernel differences on edge or gradient pixels.
-        "size-contain-upscale"
-        | "size-fill-downscale"
-        | "size-fill-max-upscale"
-        | "size-stretch"
-        | "size-dpr-1.5"
-        | "size-crop-focal-50-50-1.5"
-        | "size-crop-focal-75-75-2"
-        | "border-shrink"
-        | "pipeline-combined" => 8,
-        // Color filter & convolution kernel differences between libgd and Rust.
-        "bri-plus-30" | "bri-minus-30" => 4,
-        "con-plus-30" | "con-minus-30" => 40,
-        "gam-2.0" | "gam-0.5" => 4,
-        "sharp-50" => 24,
-        "filt-greyscale" => 4,
-        "filt-sepia" => 48,
-        "blur-5" => 36,
-        "pixel-4" => 24,
-        "border-overlay" => 4,
-        _ => 2,
+        // 1-step rounding or 7-bit alpha quantization in PHP GD vs 8-bit Rust.
+        "pixel-4" | "sharp-50" | "mark-alpha-50" => 1,
+        // EXIF JPEG decode rounding between libgd and Rust.
+        "or-auto-exif6" | "or-invalid-fallback-auto" => 2,
+        // Semi-transparent ARGB background compositing (GD 7-bit alpha: 127 steps vs 255).
+        "bg-argb-blue" => 3,
+        // Palette quantization (GIF) and lossy WebP re-decode.
+        "encode-fm-gif" | "encode-auto-webp" => 4,
+        // Lossy codec conversions on high-contrast quadrant edges (interior samples stay <= 12).
+        "encode-fm-webp" => 42,
+        "encode-fm-jpg" | "encode-fm-pjpg" => 74,
+        _ => 0,
     }
 }
 
@@ -663,6 +655,100 @@ fn manipulator_blur() {
 #[test]
 fn manipulator_pixelate() {
     run_manipulator_prefix(&["pixel-"]);
+
+    // Verify `pixel=4` genuinely alters pixel blocks relative to the source (cannot pass as a no-op).
+    let src = load_source("gradient-png");
+    let orig = Image::read(&src).expect("decode source");
+    let out = Api::default()
+        .run(
+            &src,
+            &BTreeMap::from([
+                ("pixel".to_owned(), "4".to_owned()),
+                ("fm".to_owned(), "png".to_owned()),
+            ]),
+        )
+        .expect("pixelate");
+    let pixelated = Image::read(out.to_bytes()).expect("decode pixelated");
+    assert_ne!(
+        extract_samples(&orig),
+        extract_samples(&pixelated),
+        "pixel=4 must transform source pixels"
+    );
+    // All pixels within the top-left 4x4 block must share identical averaged color.
+    let block_color = pixelated.pick_color(0, 0).expect("pixel").channels();
+    for y in 0..4 {
+        for x in 0..4 {
+            assert_eq!(pixelated.pick_color(x, y).expect("pixel").channels(), block_color);
+        }
+    }
+}
+
+#[test]
+fn animated_gif_filters_preserve_frames_delays_and_loop_count() {
+    use std::io::Cursor;
+
+    use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
+    use image::metadata::LoopCount;
+    use image::{AnimationDecoder as _, Delay, Frame, Rgba, RgbaImage};
+
+    // Build a synthetic 2-frame 8x8 animated GIF with distinct frame colors, delays, and finite loop count.
+    let mut f0 = RgbaImage::from_pixel(8, 8, Rgba([60, 120, 180, 255]));
+    f0.put_pixel(4, 4, Rgba([220, 40, 40, 255]));
+    let mut f1 = RgbaImage::from_pixel(8, 8, Rgba([180, 90, 40, 255]));
+    f1.put_pixel(4, 4, Rgba([40, 200, 100, 255]));
+
+    let mut gif_bytes = Vec::new();
+    {
+        let mut enc = GifEncoder::new(&mut gif_bytes);
+        enc.set_repeat(Repeat::Finite(3)).expect("repeat");
+        enc.encode_frame(Frame::from_parts(f0, 0, 0, Delay::from_numer_denom_ms(100, 1)))
+            .expect("frame 0");
+        enc.encode_frame(Frame::from_parts(f1, 0, 0, Delay::from_numer_denom_ms(250, 1)))
+            .expect("frame 1");
+    }
+
+    let api = Api::default();
+    for (param_key, param_val) in [("gam", "2.0"), ("sharp", "50"), ("pixel", "4")] {
+        let params = BTreeMap::from([
+            (param_key.to_owned(), param_val.to_owned()),
+            ("fm".to_owned(), "gif".to_owned()),
+        ]);
+        let encoded = api.run(&gif_bytes, &params).expect("filter animated gif");
+        assert_eq!(detect_mime_type(encoded.to_bytes()), "image/gif");
+
+        let dec = GifDecoder::new(Cursor::new(encoded.to_bytes())).expect("decode gif");
+        assert!(
+            matches!(dec.loop_count(), LoopCount::Finite(n) if n.get() == 3),
+            "{param_key}={param_val}: loop count must be preserved"
+        );
+        let frames = dec.into_frames().collect_frames().expect("collect frames");
+        assert_eq!(
+            frames.len(),
+            2,
+            "{param_key}={param_val}: frame count must be preserved"
+        );
+        assert_eq!(
+            frames[0].delay().numer_denom_ms(),
+            (100, 1),
+            "{param_key}={param_val}: frame 0 delay"
+        );
+        assert_eq!(
+            frames[1].delay().numer_denom_ms(),
+            (250, 1),
+            "{param_key}={param_val}: frame 1 delay"
+        );
+        // Both frames must remain distinct and transformed.
+        assert_ne!(
+            frames[0].buffer().get_pixel(0, 0),
+            frames[1].buffer().get_pixel(0, 0),
+            "{param_key}={param_val}: frames must stay distinct"
+        );
+        if param_key == "gam" {
+            // Gamma 2.0 brightens midtones in BOTH frames.
+            assert!(frames[0].buffer().get_pixel(0, 0).0[0] > 100);
+            assert!(frames[1].buffer().get_pixel(0, 0).0[1] > 130);
+        }
+    }
 }
 
 #[test]

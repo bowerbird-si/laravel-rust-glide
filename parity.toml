@@ -176,6 +176,7 @@ status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_gamma",
+    "crates/laravel-rust-glide-core/tests/conformance.rs::animated_gif_filters_preserve_frames_delays_and_loop_count",
     "conformance/cases/manipulators.json#gam-2.0",
 ]
 
@@ -186,6 +187,7 @@ status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_sharpen",
+    "crates/laravel-rust-glide-core/tests/conformance.rs::animated_gif_filters_preserve_frames_delays_and_loop_count",
     "conformance/cases/manipulators.json#sharp-50",
 ]
 
@@ -237,6 +239,7 @@ status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_pixelate",
+    "crates/laravel-rust-glide-core/tests/conformance.rs::animated_gif_filters_preserve_frames_delays_and_loop_count",
     "conformance/cases/manipulators.json#pixel-4",
 ]
 
@@ -340,7 +343,7 @@ tests = [
 
 [[ability]]
 id = "api.encoder.quality"
-upstream = "Api\\Encoder (q quality 0..100, default 85)"
+upstream = "Api\\Encoder (q quality 0..100, default 85; accepted q=0 encodes at codec minimum 1)"
 status = "covered"
 core = true
 tests = [
@@ -353,21 +356,21 @@ id = "api.encoder.unsupported-formats"
 upstream = "Api\\Encoder (tiff, heic, jxl formats)"
 status = "diverged"
 core = false
-reason = "Built on laravel-rust-image-core, which encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF; TIFF, HEIC, and JXL are rejected with GlideError::UnsupportedFormat."
+reason = "Built on laravel-rust-image-core; Glide's format resolver encodes JPEG, PNG, GIF, WebP, and optional AVIF (with the avif Cargo feature). TIFF, HEIC, and JXL are rejected with GlideError::UnsupportedFormat."
 
 [[ability]]
 id = "api.encoder.progressive-interlace"
-upstream = "Api\\Encoder (pjpg progressive scan / interlace option)"
+upstream = "Api\\Encoder (pjpg progressive scan and Api::run interlace option on JPEG, PNG, and GIF)"
 status = "diverged"
 core = false
-reason = "fm=pjpg produces standard baseline JPEG (image/jpeg, .jpg cache extension) because the pure-Rust JPEG encoder in laravel-rust-image-core outputs baseline JPEG."
+reason = "fm=pjpg produces standard baseline JPEG (image/jpeg, .jpg cache extension), and direct Api::run interlacing for JPEG, PNG, and GIF is omitted because laravel-rust-image-core outputs non-interlaced streams."
 
 [[ability]]
 id = "api.decoder.shrink-on-load"
-upstream = "Api\\Decoder (JPEG shrink-on-load optimization)"
+upstream = "Api\\Decoder (JPEG shrink-on-load and GD pre-orientation resize optimization)"
 status = "diverged"
 core = false
-reason = "Decodes through laravel-rust-image-core with strict pre-decode dimension, pixel, and byte-size limits without native libjpeg/Imagick FFI."
+reason = "Omitted: decodes through laravel-rust-image-core under explicit pre-decode dimension, pixel, and byte limits without native libjpeg/Imagick shrink-on-load FFI or PHP's GD pre-orientation resize optimization."
 
 # --- Server and Caching ---
 
@@ -454,11 +457,12 @@ reason = "Pure-Rust EXIF orientation decoding operates directly in memory and ne
 
 [[ability]]
 id = "server.factory"
-upstream = "ServerFactory::create (config-driven server builder)"
+upstream = "ServerFactory::create (config-driven server builder; typed ServerConfig and Storage trait rather than PHP runtime driver/encoder/decoder/response-factory callbacks)"
 status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/security.rs::local_storage_blocks_symlink_escape_outside_root",
+    "crates/laravel-rust-glide/tests/integration.rs::serves_signed_preset_image_through_laravel_router_and_caches_on_disk",
 ]
 
 # --- Signatures and URL Builder ---

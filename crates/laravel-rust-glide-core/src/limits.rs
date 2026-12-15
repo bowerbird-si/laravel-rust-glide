@@ -1,14 +1,15 @@
 //! Resource and security caps enforced before decoding or manipulating untrusted inputs.
 
 use crate::error::GlideError;
-use crate::params::Params;
+use crate::manipulators::{parse_focal_zoom_for_precheck, resolve_explicit_format_for_precheck};
+use crate::params::{Params, parse_php_numeric};
 use laravel_rust_image_core::ImageOptions;
 
 /// Security and resource limits enforced by Glide before decoding and during manipulation.
 ///
-/// Defaults cap input sizes, pixel counts, dimensions, device pixel ratio, focal zoom, blur passes,
-/// watermark sizes, border widths, and query parameter counts to guard against pixel bombs and
-/// excessive CPU or memory consumption.
+/// Defaults cap input/output sizes, pixel counts, dimensions, device pixel ratio, focal zoom,
+/// blur passes, watermark sizes, border widths, query sizes, and concurrent render jobs to guard
+/// against pixel bombs and excessive CPU or memory consumption.
 ///
 /// Corresponds to PHP `ServerFactory`'s `max_image_size` setting, extended with pre-decode bounds.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +17,8 @@ use laravel_rust_image_core::ImageOptions;
 pub struct SecurityLimits {
     /// Maximum encoded source image byte size (default: 32 MiB).
     pub max_input_bytes: usize,
+    /// Maximum encoded output image byte size written to or read from cache (default: 32 MiB).
+    pub max_output_bytes: usize,
     /// Maximum encoded watermark image byte size (default: 8 MiB).
     pub max_watermark_bytes: usize,
     /// Hard maximum output or decoded image width in pixels (default: 4096).
@@ -42,16 +45,21 @@ pub struct SecurityLimits {
     pub max_watermark_pixels: u64,
     /// Hard maximum border width in pixels (default: 1024).
     pub max_border_width: u32,
-    /// Maximum number of query parameters accepted per request (default: 64).
+    /// Maximum number of wire-level query parameters accepted per request (default: 64).
     pub max_params: usize,
     /// Maximum byte length of any single query parameter value (default: 1024).
     pub max_param_value_bytes: usize,
+    /// Maximum raw URL query string length in bytes (default: 16 KiB).
+    pub max_query_bytes: usize,
+    /// Maximum concurrent blocking image renders in async servers (default: 4).
+    pub max_concurrent_renders: usize,
 }
 
 impl Default for SecurityLimits {
     fn default() -> Self {
         Self {
             max_input_bytes: 32 * 1024 * 1024,
+            max_output_bytes: 32 * 1024 * 1024,
             max_watermark_bytes: 8 * 1024 * 1024,
             max_width: 4096,
             max_height: 4096,
@@ -65,6 +73,8 @@ impl Default for SecurityLimits {
             max_border_width: 1024,
             max_params: 64,
             max_param_value_bytes: 1024,
+            max_query_bytes: 16 * 1024,
+            max_concurrent_renders: 4,
         }
     }
 }
@@ -91,6 +101,17 @@ impl SecurityLimits {
         options.max_pixels = self.max_watermark_pixels;
         options.max_input_bytes = self.max_watermark_bytes;
         options
+    }
+
+    /// Validates that an encoded output fits within [`Self::max_output_bytes`].
+    pub fn check_output_bytes(&self, len: usize) -> Result<(), GlideError> {
+        if len > self.max_output_bytes {
+            return Err(GlideError::LimitExceeded(format!(
+                "encoded output size {len} exceeds maximum {} bytes",
+                self.max_output_bytes
+            )));
+        }
+        Ok(())
     }
 
     /// Validates that a width and height are non-zero and fit within the configured primary caps.
@@ -141,9 +162,11 @@ impl SecurityLimits {
 
     /// Pre-validates untrusted query parameters before decoding any source image bytes.
     ///
-    /// Rejects oversized parameter maps/values and explicitly requested pixel bombs (`w`, `h`,
-    /// `dpr`, `blur`, `markw`, `markh`, `border`, focal-crop zoom) up front so oversized requests
-    /// fail fast without reading or decoding raster data.
+    /// Uses the same PHP numeric parser as the manipulation pipeline so decimal and scientific
+    /// notation cannot bypass pre-decode caps. Rejects oversized parameter maps/values, invalid
+    /// or unsupported `fm`, excessive focal-crop `zoom`, and explicit pixel bombs (`w`, `h`,
+    /// `dpr`, `markw`, `markh`, `border`). Relative `%w`/`%h` dimensions depend on decoded source
+    /// geometry and are enforced immediately after decoding.
     pub fn pre_check_params(&self, params: &Params) -> Result<(), GlideError> {
         if params.len() > self.max_params {
             return Err(GlideError::LimitExceeded(format!(
@@ -160,21 +183,38 @@ impl SecurityLimits {
             }
         }
 
+        // Pre-validate output format before touching disks or decoders.
+        if let Some(fm) = params.get("fm").filter(|s| !s.is_empty()) {
+            resolve_explicit_format_for_precheck(fm)?;
+        }
+
+        // Pre-validate focal crop zoom before decoding.
+        if let Some(zoom) = parse_focal_zoom_for_precheck(params.get("fit").map(String::as_str))
+            && zoom > self.max_zoom
+        {
+            return Err(GlideError::LimitExceeded(format!(
+                "focal crop zoom {zoom} exceeds maximum {}",
+                self.max_zoom
+            )));
+        }
+
         let effective_dpr = parse_effective_dpr(params.get("dpr").map(String::as_str), self.max_dpr);
 
         let req_w = params
             .get("w")
-            .and_then(|v| v.trim().parse::<i64>().ok())
-            .filter(|&n| n > 0);
+            .and_then(|v| parse_php_numeric(v))
+            .filter(|&n| n > 0.0)
+            .map(|n| n.trunc());
         let req_h = params
             .get("h")
-            .and_then(|v| v.trim().parse::<i64>().ok())
-            .filter(|&n| n > 0);
+            .and_then(|v| parse_php_numeric(v))
+            .filter(|&n| n > 0.0)
+            .map(|n| n.trunc());
 
         // When max_image_size is unset, reject explicitly huge requested dimensions before decode.
         if self.max_image_size.is_none() {
             if let Some(w) = req_w {
-                let scaled_w = ((w as f64) * effective_dpr).round();
+                let scaled_w = (w * effective_dpr).round();
                 if !scaled_w.is_finite() || scaled_w > f64::from(self.max_width) {
                     return Err(GlideError::LimitExceeded(format!(
                         "requested width {w} at dpr {effective_dpr} exceeds maximum {}",
@@ -183,7 +223,7 @@ impl SecurityLimits {
                 }
             }
             if let Some(h) = req_h {
-                let scaled_h = ((h as f64) * effective_dpr).round();
+                let scaled_h = (h * effective_dpr).round();
                 if !scaled_h.is_finite() || scaled_h > f64::from(self.max_height) {
                     return Err(GlideError::LimitExceeded(format!(
                         "requested height {h} at dpr {effective_dpr} exceeds maximum {}",
@@ -192,8 +232,8 @@ impl SecurityLimits {
                 }
             }
             if let (Some(w), Some(h)) = (req_w, req_h) {
-                let sw = ((w as f64) * effective_dpr).round();
-                let sh = ((h as f64) * effective_dpr).round();
+                let sw = (w * effective_dpr).round();
+                let sh = (h * effective_dpr).round();
                 if !sw.is_finite() || !sh.is_finite() || sw * sh > self.max_pixels as f64 {
                     return Err(GlideError::LimitExceeded(format!(
                         "requested pixel area exceeds maximum {}",
@@ -206,7 +246,7 @@ impl SecurityLimits {
         // Check watermark explicit pixel sizes before decoding.
         for key in ["markw", "markh"] {
             if let Some(raw) = params.get(key)
-                && let Ok(val) = raw.trim().parse::<f64>()
+                && let Some(val) = parse_php_numeric(raw)
                 && val > 0.0
             {
                 let scaled = val * effective_dpr;
@@ -222,7 +262,7 @@ impl SecurityLimits {
         // Check explicit pixel border width before decoding.
         if let Some(raw_border) = params.get("border")
             && let Some(first) = raw_border.split(',').next()
-            && let Ok(val) = first.trim().parse::<f64>()
+            && let Some(val) = parse_php_numeric(first)
             && val > 0.0
         {
             let scaled = val * effective_dpr;
@@ -247,7 +287,7 @@ pub(crate) fn parse_effective_dpr(raw: Option<&str>, max_dpr: f64) -> f64 {
     let Some(raw) = raw else {
         return 1.0;
     };
-    let Ok(val) = raw.trim().parse::<f64>() else {
+    let Some(val) = parse_php_numeric(raw) else {
         return 1.0;
     };
     if !val.is_finite() || val <= 0.0 || val > 8.0 {

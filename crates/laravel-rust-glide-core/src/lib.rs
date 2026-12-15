@@ -58,7 +58,9 @@ pub use limits::SecurityLimits;
 pub use manipulators::{
     Api, DEFAULT_API_PARAMS, GLOBAL_API_PARAMS, detect_mime_type, resolve_format, resolve_quality,
 };
-pub use params::{Params, build_sorted_query, params_from, php_http_build_query, php_urlencode};
+pub use params::{
+    Params, build_sorted_query, params_from, parse_query_string, php_http_build_query, php_urlencode,
+};
 pub use path::{
     resolve_source_path, resolve_watermark_path, sanitize_prefix, sanitize_relative_path, validate_cache_path,
 };

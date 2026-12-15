@@ -14,8 +14,10 @@ authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
 base64 = "0.23"
+cap-std = "4"
+futures-util = { version = "0.3", default-features = false }
 hmac = "0.13"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 laravel-rust = { version = "0.3", default-features = false }
 laravel-rust-image-core = { version = "0.3", default-features = false }
 md-5 = "0.11"

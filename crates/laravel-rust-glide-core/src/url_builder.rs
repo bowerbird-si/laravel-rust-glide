@@ -1,5 +1,6 @@
 //! Signed and unsigned Glide URL builder corresponding to PHP `League\Glide\Urls\UrlBuilder`.
 
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use url::Url;
 
 use crate::error::GlideError;
@@ -7,9 +8,27 @@ use crate::params::{Params, php_http_build_query};
 use crate::path::sanitize_relative_path;
 use crate::signature::{Signature, SignatureAlgorithm, SignatureFactory};
 
+// RFC 3986 path segment encoding set: encodes controls, spaces, quotes, `#`, `?`, `%`, `/`, `<`,
+// `>`, `` ` ``, `{`, `}`, and `\` so validated filename segments stay strictly path data.
+const PATH_SEGMENT_ENCODE_SET: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
+
 /// Builds Glide image URLs, optionally appending a URL signature (`s`).
 ///
-/// Corresponds to PHP `League\Glide\Urls\UrlBuilder`.
+/// Corresponds to PHP `League\Glide\Urls\UrlBuilder`. Validates decoded path segments before URL
+/// assembly and percent-encodes each segment as path data so untrusted filenames cannot inject
+/// dot segments, query parameters, or fragments into the signed path.
 #[derive(Clone, Debug)]
 pub struct UrlBuilder {
     base_url: String,
@@ -55,23 +74,16 @@ impl UrlBuilder {
 
     /// Builds a Glide URL for `path` and manipulation `params` (`UrlBuilder::getUrl`).
     ///
-    /// Rejects path traversal in `path` and malformed base URLs (such as `":80"`).
-    /// When a [`Signature`] is configured, signs the full URL path (including any base URL path
-    /// prefix) and appends `s=<signature>` at the end of the query string.
+    /// Rejects path traversal (raw or percent-encoded), `?`/`#` delimiters in `path`, and malformed
+    /// base URLs (such as `":80"`). Each validated segment is percent-encoded consistently for both
+    /// absolute and relative base URLs, and when a [`Signature`] is configured the exact encoded
+    /// URL path is signed.
     pub fn get_url(&self, path: &str, params: &Params) -> Result<String, GlideError> {
-        let clean_rel = sanitize_url_path(path)?;
-        let combined = if self.base_url.is_empty() {
-            format!("/{clean_rel}")
-        } else {
-            format!("{}/{clean_rel}", self.base_url)
-        };
+        let (origin_prefix, url_path) = build_safe_url_parts(&self.base_url, self.is_relative_domain, path)?;
 
-        let (origin_prefix, url_path) = parse_base_and_path(&combined, self.is_relative_domain)?;
-
-        // Preserve param order while placing `s` last when signed, matching PHP `array_merge($params, ['s' => ...])`.
         let mut pairs: Vec<(String, String)> = params
             .iter()
-            .filter(|(k, _)| k.as_str() != "s")
+            .filter(|(k, _)| self.signature.is_none() || k.as_str() != "s")
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
@@ -89,30 +101,26 @@ impl UrlBuilder {
 
         Ok(url)
     }
-}
 
-/// Builds URLs from parameter slices preserving caller-supplied query order, matching PHP
-/// associative array ordering when signing and encoding.
-impl UrlBuilder {
     /// Builds a Glide URL preserving the exact caller-supplied key order in the query string.
+    ///
+    /// Rejects duplicate `s` keys when signing and validates `path` identically to [`Self::get_url`].
     pub fn get_url_ordered<'a, I>(&self, path: &str, params: I) -> Result<String, GlideError>
     where
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
-        let clean_rel = sanitize_url_path(path)?;
-        let combined = if self.base_url.is_empty() {
-            format!("/{clean_rel}")
-        } else {
-            format!("{}/{clean_rel}", self.base_url)
-        };
-
-        let (origin_prefix, url_path) = parse_base_and_path(&combined, self.is_relative_domain)?;
+        let (origin_prefix, url_path) = build_safe_url_parts(&self.base_url, self.is_relative_domain, path)?;
 
         let mut ordered: Vec<(String, String)> = Vec::new();
         let mut sorted = Params::new();
         for (k, v) in params {
             sorted.insert(k.to_owned(), v.to_owned());
-            if k != "s" {
+            if self.signature.is_some() && k == "s" {
+                continue;
+            }
+            if let Some(existing) = ordered.iter_mut().find(|(ek, _)| ek == k) {
+                existing.1 = v.to_owned();
+            } else {
                 ordered.push((k.to_owned(), v.to_owned()));
             }
         }
@@ -133,25 +141,56 @@ impl UrlBuilder {
     }
 }
 
-fn sanitize_url_path(path: &str) -> Result<String, GlideError> {
+fn sanitize_and_encode_url_path(path: &str) -> Result<String, GlideError> {
     if path.starts_with("//") || path.ends_with("//") {
         return Err(GlideError::InvalidPath(
             "double slash not allowed in path".to_owned(),
         ));
     }
+    if path.contains('?') || path.contains('#') {
+        return Err(GlideError::InvalidPath(
+            "query or fragment delimiter not allowed in path".to_owned(),
+        ));
+    }
     let trimmed = path.strip_prefix('/').unwrap_or(path);
     let trimmed = trimmed.strip_suffix('/').unwrap_or(trimmed);
-    sanitize_relative_path(trimmed, false)
+
+    // Validate both raw and percent-decoded segments so `%2e%2e`, `%2f`, `%3f`, `%23`, `%5c`, or
+    // `%00` cannot alter the normalized URL path after concatenation.
+    let decoded = sanitize_relative_path(trimmed, true)?;
+    if decoded.contains('?') || decoded.contains('#') {
+        return Err(GlideError::InvalidPath(
+            "encoded query or fragment delimiter not allowed in path".to_owned(),
+        ));
+    }
+
+    let encoded_segments: Vec<String> = decoded
+        .split('/')
+        .map(|seg| utf8_percent_encode(seg, PATH_SEGMENT_ENCODE_SET).to_string())
+        .collect();
+    Ok(encoded_segments.join("/"))
 }
 
-fn parse_base_and_path(combined: &str, is_relative_domain: bool) -> Result<(String, String), GlideError> {
-    // Reject malformed URLs starting with `:` (e.g. `:80/image.jpg`, matching PHP `parse_url` returning false).
-    if combined.starts_with(':') {
+fn build_safe_url_parts(
+    base_url: &str,
+    is_relative_domain: bool,
+    path: &str,
+) -> Result<(String, String), GlideError> {
+    let encoded_rel = sanitize_and_encode_url_path(path)?;
+
+    if base_url.is_empty() {
+        return Ok((String::new(), format!("/{encoded_rel}")));
+    }
+
+    if base_url.starts_with(':') {
         return Err(GlideError::InvalidBaseUrl);
     }
 
-    if combined.contains("://") {
-        let parsed = Url::parse(combined).map_err(|_| GlideError::InvalidBaseUrl)?;
+    if base_url.contains("://") {
+        let parsed = Url::parse(base_url).map_err(|_| GlideError::InvalidBaseUrl)?;
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(GlideError::InvalidBaseUrl);
+        }
         let host = parsed.host_str().ok_or(GlideError::InvalidBaseUrl)?;
         let mut origin = if is_relative_domain {
             format!("//{host}")
@@ -161,13 +200,21 @@ fn parse_base_and_path(combined: &str, is_relative_domain: bool) -> Result<(Stri
         if let Some(port) = parsed.port() {
             origin.push_str(&format!(":{port}"));
         }
-        let clean_path = format!("/{}", parsed.path().trim_matches('/'));
-        return Ok((origin, clean_path));
+        let base_path = parsed.path().trim_matches('/');
+        let url_path = if base_path.is_empty() {
+            format!("/{encoded_rel}")
+        } else {
+            format!("/{base_path}/{encoded_rel}")
+        };
+        return Ok((origin, url_path));
     }
 
-    // Relative path without host.
-    let clean_path = format!("/{}", combined.trim_matches('/'));
-    Ok((String::new(), clean_path))
+    // Relative base path (for example `"/img"` or `"img"`).
+    if base_url.contains('?') || base_url.contains('#') {
+        return Err(GlideError::InvalidBaseUrl);
+    }
+    let clean_base = sanitize_relative_path(base_url.trim_matches('/'), false)?;
+    Ok((String::new(), format!("/{clean_base}/{encoded_rel}")))
 }
 
 /// Factory corresponding to PHP `League\Glide\Urls\UrlBuilderFactory`.

@@ -297,3 +297,168 @@ fn config_loads_env_overrides_and_redacts_debug() {
     assert!(!debug.contains("env-super-secret"));
     assert!(debug.contains("[REDACTED]"));
 }
+
+#[tokio::test]
+async fn serves_filename_with_spaces_through_laravel_router_and_coalesces_concurrent_misses() {
+    let source_dir = tempfile::tempdir().expect("source dir");
+    let cache_dir = tempfile::tempdir().expect("cache dir");
+
+    let mut cfg = GlideConfig::default();
+    cfg.source_disk = "glide-source".to_owned();
+    cfg.cache_disk = "glide-cache".to_owned();
+    cfg.sign_key = Some("space-and-concurrency-key".to_owned());
+    cfg.limits.max_concurrent_renders = 2;
+
+    let app = build_app(source_dir.path(), cache_dir.path(), None, cfg);
+    app.boot().await.expect("boot app");
+
+    let signed_url = app
+        .scope(|| async {
+            storage::disk("glide-source")
+                .expect("source disk")
+                .put(
+                    "photos/summer photo.png",
+                    make_synthetic_png(32, 24, Color::rgb(60, 180, 90)),
+                )
+                .await
+                .expect("put space file");
+
+            let url_helper = app.resolve::<GlideUrl>().await;
+            let signed = url_helper
+                .url(
+                    "photos/summer photo.png",
+                    &params_from([("w", "16"), ("fm", "png")]),
+                )
+                .expect("signed url");
+            assert!(signed.starts_with("/img/photos/summer%20photo.png?"));
+            signed
+        })
+        .await;
+
+    // Relative signed URL with spaces works end-to-end through the Laravel router.
+    let res = app.get(&signed_url).await;
+    res.assert_ok();
+    res.assert_header("content-type", "image/png");
+    let etag = res.header("etag").expect("etag").to_owned();
+
+    // Conditional revalidation hits the sidecar fast path and returns 304 Not Modified.
+    let reval = app.get(&signed_url).header("if-none-match", &etag).await;
+    assert_eq!(reval.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(reval.header("etag"), Some(etag.as_str()));
+
+    // Duplicate `s` query parameter is rejected with 403 Forbidden.
+    let dup_sig = format!("{signed_url}&s=0000");
+    let dup_res = app.get(&dup_sig).await;
+    assert_eq!(dup_res.status(), StatusCode::FORBIDDEN);
+
+    // Concurrent cold requests for a fresh variant coalesce safely and all return the same cache key.
+    app.scope(|| async {
+        let server = app.resolve::<GlideServer>().await;
+        let url_helper = app.resolve::<GlideUrl>().await;
+        let cold_url = url_helper
+            .url(
+                "photos/summer photo.png",
+                &params_from([("w", "12"), ("fm", "png")]),
+            )
+            .expect("cold url");
+        let (path, query) = cold_url.split_once('?').expect("query");
+        let params =
+            laravel_rust_glide::parse_query_params(Some(query), &server.config().limits).expect("parse");
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let srv = server.clone();
+            let p = path.to_owned();
+            let q = params.clone();
+            handles.push(laravel::task::spawn(async move { srv.make_image(&p, &q).await }));
+        }
+
+        let mut paths = Vec::new();
+        for h in handles {
+            paths.push(h.await.expect("join").expect("make_image"));
+        }
+        assert!(paths.iter().all(|p| p == &paths[0]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn laravel_shared_cache_auto_namespaces_distinct_source_prefixes() {
+    let source_dir = tempfile::tempdir().expect("source dir");
+    let cache_dir = tempfile::tempdir().expect("cache dir");
+
+    let mut cfg_a = GlideConfig::default();
+    cfg_a.source_disk = "glide-source".to_owned();
+    cfg_a.cache_disk = "glide-cache".to_owned();
+    cfg_a.source_path_prefix = "tenant-a".to_owned();
+    cfg_a.require_signature = false;
+
+    let mut cfg_b = GlideConfig::default();
+    cfg_b.source_disk = "glide-source".to_owned();
+    cfg_b.cache_disk = "glide-cache".to_owned();
+    cfg_b.source_path_prefix = "tenant-b".to_owned();
+    cfg_b.require_signature = false;
+
+    let app = build_app(source_dir.path(), cache_dir.path(), None, cfg_a.clone());
+    app.boot().await.expect("boot app");
+
+    app.scope(|| async {
+        let src = storage::disk("glide-source").expect("src");
+        src.put(
+            "tenant-a/avatar.png",
+            make_synthetic_png(16, 16, Color::rgb(220, 20, 20)),
+        )
+        .await
+        .expect("put a");
+        src.put(
+            "tenant-b/avatar.png",
+            make_synthetic_png(16, 16, Color::rgb(20, 40, 220)),
+        )
+        .await
+        .expect("put b");
+
+        let server_a = GlideServer::from_config(&cfg_a).expect("server a");
+        let server_b = GlideServer::from_config(&cfg_b).expect("server b");
+
+        let params = params_from([("fm", "png")]);
+        let key_a = server_a.get_cache_path("avatar.png", &params).expect("key a");
+        let key_b = server_b.get_cache_path("avatar.png", &params).expect("key b");
+        assert_ne!(
+            key_a, key_b,
+            "distinct source prefixes must not collide in shared cache"
+        );
+
+        let resp_a = server_a
+            .get_image_response("avatar.png", &params)
+            .await
+            .expect("resp a");
+        let resp_b = server_b
+            .get_image_response("avatar.png", &params)
+            .await
+            .expect("resp b");
+        let img_a = Image::read(&resp_a.bytes).expect("decode a");
+        let img_b = Image::read(&resp_b.bytes).expect("decode b");
+        assert_eq!(img_a.pick_color(0, 0).expect("px").channels(), [220, 20, 20, 255]);
+        assert_eq!(img_b.pick_color(0, 0).expect("px").channels(), [20, 40, 220, 255]);
+
+        // Leaf-only delete_cache("photos") never deletes nested "photos/nested.png".
+        src.put(
+            "tenant-a/photos/nested.png",
+            make_synthetic_png(12, 12, Color::rgb(10, 200, 10)),
+        )
+        .await
+        .expect("put nested");
+        server_a
+            .make_image("photos/nested.png", &params)
+            .await
+            .expect("cache nested");
+        server_a.delete_cache("photos").await.expect("delete dir-like");
+        assert!(
+            server_a
+                .cache_file_exists("photos/nested.png", &params)
+                .await
+                .expect("nested preserved")
+        );
+    })
+    .await;
+}

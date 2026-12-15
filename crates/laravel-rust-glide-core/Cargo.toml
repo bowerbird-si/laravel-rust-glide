@@ -20,6 +20,7 @@ avif = ["laravel-rust-image-core/avif"]
 
 [dependencies]
 base64.workspace = true
+cap-std.workspace = true
 hmac.workspace = true
 image.workspace = true
 laravel-rust-image-core.workspace = true

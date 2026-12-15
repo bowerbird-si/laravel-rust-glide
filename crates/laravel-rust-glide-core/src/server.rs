@@ -76,6 +76,12 @@ pub struct ServerConfig {
     pub source_path_prefix: String,
     /// Relative prefix prepended when reading or writing the cache storage (`cache_path_prefix`).
     pub cache_path_prefix: String,
+    /// Optional cache namespace segment isolating servers that share a cache disk and prefix.
+    ///
+    /// When set, every generated cache path is placed under `<cache_path_prefix>/<cache_namespace>/...`
+    /// and [`Server::delete_cache`] deletes only within that namespace. Leave `None` to match
+    /// upstream `league/glide` cache paths verbatim.
+    pub cache_namespace: Option<String>,
     /// Relative prefix prepended when reading from the watermarks storage (`watermarks_path_prefix`).
     pub watermarks_path_prefix: String,
     /// Group cached manipulations in per-source folders (`group_cache_in_folders`, default `true`).
@@ -100,6 +106,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("base_url", &self.base_url)
             .field("source_path_prefix", &self.source_path_prefix)
             .field("cache_path_prefix", &self.cache_path_prefix)
+            .field("cache_namespace", &self.cache_namespace)
             .field("watermarks_path_prefix", &self.watermarks_path_prefix)
             .field("group_cache_in_folders", &self.group_cache_in_folders)
             .field("cache_with_file_extensions", &self.cache_with_file_extensions)
@@ -118,6 +125,7 @@ impl Default for ServerConfig {
             base_url: String::new(),
             source_path_prefix: String::new(),
             cache_path_prefix: String::new(),
+            cache_namespace: None,
             watermarks_path_prefix: String::new(),
             group_cache_in_folders: true,
             cache_with_file_extensions: false,
@@ -188,36 +196,31 @@ impl ServerConfig {
             cached_path = format!("{source_path}/{cached_path}");
         }
 
+        if let Some(ns) = &self.cache_namespace {
+            let clean_ns = sanitize_prefix(ns)?;
+            if !clean_ns.is_empty() {
+                cached_path = format!("{clean_ns}/{cached_path}");
+            }
+        }
+
         let cache_prefix = sanitize_prefix(&self.cache_path_prefix)?;
         if !cache_prefix.is_empty() {
             cached_path = format!("{cache_prefix}/{cached_path}");
         }
 
         if self.cache_with_file_extensions {
-            let ext = all
-                .get("fm")
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| Path::new(path).extension().and_then(std::ffi::OsStr::to_str))
-                .unwrap_or("");
-            let ext = if ext.eq_ignore_ascii_case("pjpg") {
-                "jpg"
-            } else {
-                ext
-            };
-            // Sanitize extension so it can never inject path separators.
-            if !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                cached_path.push('.');
-                cached_path.push_str(ext);
-            }
+            let ext = resolve_safe_cache_extension(all.get("fm").map(String::as_str), path);
+            cached_path.push('.');
+            cached_path.push_str(ext);
         }
 
         validate_cache_path(&cached_path)
     }
 
-    /// Computes the cache folder path for `delete_cache`, failing if `group_cache_in_folders` is false.
+    /// Computes the cache folder path for `delete_cache`, failing if `group_cache_in_folders` is
+    /// false or when a custom `cache_path_resolver` is configured.
     pub fn resolve_cache_dir_for_delete(&self, path: &str) -> Result<String, GlideError> {
-        if !self.group_cache_in_folders {
+        if !self.group_cache_in_folders || self.cache_path_resolver.is_some() {
             return Err(GlideError::CacheDeletionUnsupported);
         }
         let sample_cache_path = self.resolve_cache_path(path, &Params::new())?;
@@ -377,6 +380,7 @@ impl<S: Storage, C: Storage, W: Storage> Server<S, C, W> {
             .api()
             .run_with_watermarks(&source_bytes, &all_params, &self.watermarks)?;
 
+        self.config.limits.check_output_bytes(encoded.size())?;
         self.cache.write(&cache_path, encoded.to_bytes())?;
         Ok(cache_path)
     }
@@ -387,7 +391,7 @@ impl<S: Storage, C: Storage, W: Storage> Server<S, C, W> {
         let cache_path = self.make_image(path, params)?;
         let bytes = self
             .cache
-            .read_bounded(&cache_path, self.config.limits.max_input_bytes)?;
+            .read_bounded(&cache_path, self.config.limits.max_output_bytes)?;
         let last_modified = self
             .cache
             .metadata(&cache_path)
@@ -401,9 +405,28 @@ impl<S: Storage, C: Storage, W: Storage> Server<S, C, W> {
         let cache_path = self.make_image(path, params)?;
         let bytes = self
             .cache
-            .read_bounded(&cache_path, self.config.limits.max_input_bytes)?;
+            .read_bounded(&cache_path, self.config.limits.max_output_bytes)?;
         let mime = detect_mime_type(&bytes);
         Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+    }
+}
+
+/// Restricts optional cache filename extensions to Glide's supported raster output formats so
+/// upload-derived source names can never assign active script or document extensions (such as
+/// `.html` or `.js`) to cached raster bytes.
+fn resolve_safe_cache_extension(fm: Option<&str>, path: &str) -> &'static str {
+    let candidate = fm
+        .filter(|s| !s.is_empty())
+        .or_else(|| Path::new(path).extension().and_then(std::ffi::OsStr::to_str))
+        .unwrap_or("");
+    match candidate.to_ascii_lowercase().as_str() {
+        "jpg" | "pjpg" => "jpg",
+        "jpeg" => "jpeg",
+        "png" => "png",
+        "gif" => "gif",
+        "webp" => "webp",
+        "avif" => "avif",
+        _ => "jpg",
     }
 }
 

@@ -1,5 +1,7 @@
 //! HTTP route registration, controller, query parsing, and Axum/Laravel response conversion.
 
+use std::time::SystemTime;
+
 use laravel::axum::http::StatusCode;
 use laravel::axum::http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, EXPIRES, HeaderValue, IF_NONE_MATCH, LAST_MODIFIED,
@@ -9,36 +11,18 @@ use laravel::axum::response::{IntoResponse, Response};
 use laravel::container::Inject;
 use laravel::http::Request;
 use laravel::routing::Router;
-use laravel_rust_glide_core::{GlideError, ImageResponse, Params, SecurityLimits};
+use laravel_rust_glide_core::{
+    DEFAULT_CACHE_CONTROL, GlideError, ImageResponse, Params, SecurityLimits, format_expires_one_year,
+    format_http_date, parse_query_string,
+};
 
+use crate::config::GlideConfig;
 use crate::server::GlideServer;
 
 /// Parses a raw URL query string into a [`Params`] map while enforcing [`SecurityLimits`]
-/// (`max_params` and `max_param_value_bytes`) up front.
+/// (`max_query_bytes`, wire-level `max_params`, `max_param_value_bytes`, and no duplicate `s`).
 pub fn parse_query_params(raw_query: Option<&str>, limits: &SecurityLimits) -> Result<Params, GlideError> {
-    let mut params = Params::new();
-    let Some(query) = raw_query else {
-        return Ok(params);
-    };
-    if query.is_empty() {
-        return Ok(params);
-    }
-
-    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        if params.len() >= limits.max_params && !params.contains_key(key.as_ref()) {
-            return Err(GlideError::LimitExceeded(format!(
-                "parameter count exceeds maximum {}",
-                limits.max_params
-            )));
-        }
-        if key.len() > 64 || value.len() > limits.max_param_value_bytes {
-            return Err(GlideError::LimitExceeded(format!(
-                "parameter `{key}` exceeds maximum length"
-            )));
-        }
-        params.insert(key.into_owned(), value.into_owned());
-    }
-    Ok(params)
+    parse_query_string(raw_query, limits)
 }
 
 /// Converts a core [`ImageResponse`] into a Laravel HTTP [`Response`].
@@ -57,33 +41,68 @@ pub fn into_conditional_http_response(image: ImageResponse, if_none_match: Optio
     if let Some(inm) = if_none_match
         && etag_matches(inm, &image.etag)
     {
-        let mut response = StatusCode::NOT_MODIFIED.into_response();
-        apply_cache_headers(response.headers_mut(), &image);
-        return response;
+        return not_modified_response(
+            &image.cache_control,
+            &image.expires,
+            &image.etag,
+            image.last_modified.as_deref(),
+        );
     }
 
-    let content_type = HeaderValue::from_static(image.content_type);
-    let content_length = HeaderValue::from(image.content_length);
-    let mut response = image.bytes.clone().into_response();
+    let ImageResponse {
+        bytes,
+        content_type,
+        content_length,
+        cache_control,
+        expires,
+        etag,
+        last_modified,
+        ..
+    } = image;
+
+    let mut response = bytes.into_response();
     let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, content_type);
-    headers.insert(CONTENT_LENGTH, content_length);
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(CONTENT_LENGTH, HeaderValue::from(content_length));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    apply_cache_headers(headers, &image);
+    apply_cache_headers(headers, &cache_control, &expires, &etag, last_modified.as_deref());
     response
 }
 
-fn apply_cache_headers(headers: &mut laravel::axum::http::HeaderMap, image: &ImageResponse) {
-    if let Ok(val) = HeaderValue::from_str(&image.cache_control) {
+fn not_modified_response(
+    cache_control: &str,
+    expires: &str,
+    etag: &str,
+    last_modified: Option<&str>,
+) -> Response {
+    let mut response = StatusCode::NOT_MODIFIED.into_response();
+    apply_cache_headers(
+        response.headers_mut(),
+        cache_control,
+        expires,
+        etag,
+        last_modified,
+    );
+    response
+}
+
+fn apply_cache_headers(
+    headers: &mut laravel::axum::http::HeaderMap,
+    cache_control: &str,
+    expires: &str,
+    etag: &str,
+    last_modified: Option<&str>,
+) {
+    if let Ok(val) = HeaderValue::from_str(cache_control) {
         headers.insert(CACHE_CONTROL, val);
     }
-    if let Ok(val) = HeaderValue::from_str(&image.expires) {
+    if let Ok(val) = HeaderValue::from_str(expires) {
         headers.insert(EXPIRES, val);
     }
-    if let Ok(val) = HeaderValue::from_str(&image.etag) {
+    if let Ok(val) = HeaderValue::from_str(etag) {
         headers.insert(ETAG, val);
     }
-    if let Some(lm) = &image.last_modified
+    if let Some(lm) = last_modified
         && let Ok(val) = HeaderValue::from_str(lm)
     {
         headers.insert(LAST_MODIFIED, val);
@@ -136,6 +155,15 @@ impl GlideController {
     /// Signs and validates against the full request path (`request.path()`), matching
     /// [`crate::GlideUrl`] and PHP `League\Glide\Urls\UrlBuilder`.
     pub async fn show(server: Inject<GlideServer>, request: Request) -> Response {
+        let max_query_bytes = server.config().limits.max_query_bytes;
+        if let Some(query) = request.uri().query()
+            && query.len() > max_query_bytes
+        {
+            return error_to_response(&GlideError::LimitExceeded(format!(
+                "query string length {} exceeds maximum {max_query_bytes} bytes",
+                query.len()
+            )));
+        }
         let path = request.path().to_owned();
         let raw_query = request.uri().query().map(str::to_owned);
         let if_none_match = request.header(IF_NONE_MATCH).map(str::to_owned);
@@ -159,6 +187,17 @@ impl GlideController {
             return error_to_response(&err);
         }
 
+        // Fast-path conditional validation using the cached validator sidecar without reading or
+        // hashing the cached image body.
+        if let Some(inm) = if_none_match
+            && let Ok(Some((etag, last_modified))) = server.cached_validator(request_path, &params).await
+            && etag_matches(inm, &etag)
+        {
+            let expires = format_expires_one_year(SystemTime::now());
+            let lm = last_modified.map(format_http_date);
+            return not_modified_response(DEFAULT_CACHE_CONTROL, &expires, &etag, lm.as_deref());
+        }
+
         match server.get_image_response(request_path, &params).await {
             Ok(image) => into_conditional_http_response(image, if_none_match),
             Err(err) => error_to_response(&err),
@@ -177,4 +216,9 @@ pub fn routes(router: &mut Router, prefix: &str) {
         format!("/{trimmed}/{{*path}}")
     };
     router.get(&pattern, GlideController::show);
+}
+
+/// Registers the Glide image serving route using [`GlideConfig::route_prefix`].
+pub fn routes_from_config(router: &mut Router, config: &GlideConfig) {
+    routes(router, &config.route_prefix);
 }

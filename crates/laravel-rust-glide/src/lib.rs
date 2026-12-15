@@ -7,23 +7,32 @@
 //!
 //! ```
 //! use laravel::Application;
-//! use laravel_rust_glide::{GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes};
+//! use laravel_rust_glide::{
+//!     GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes_from_config,
+//! };
 //!
-//! let mut config = GlideConfig::default();
-//! config.sign_key = Some("example-secret-key".to_owned());
-//! config = config.with_preset("thumb", params_from([("w", "200"), ("h", "200"), ("fit", "crop")]));
+//! let mut glide_config = GlideConfig::default();
+//! glide_config.sign_key = std::env::var("GLIDE_SIGN_KEY")
+//!     .ok()
+//!     .or_else(|| Some("replace-with-env-secret".to_owned()));
+//! glide_config =
+//!     glide_config.with_preset("thumb", params_from([("w", "200"), ("h", "200"), ("fit", "crop")]));
 //!
-//! let url_helper = GlideUrl::from_config(&config)?;
+//! let url_helper = GlideUrl::from_config(&glide_config)?;
 //! let signed_url = url_helper.preset("avatars/cat.png", "thumb")?;
 //! assert!(signed_url.starts_with("/img/avatars/cat.png?p=thumb&s="));
 //!
+//! let route_config = glide_config.clone();
 //! let _builder = Application::configure()
+//!     .with_config(move |config, _| {
+//!         config.set(glide_config);
+//!     })
 //!     .with_providers(|providers| {
 //!         providers.add(GlideServiceProvider);
 //!     })
-//!     .with_routing(|routing, _| {
-//!         routing.routes(|route| {
-//!             routes(route, "/img");
+//!     .with_routing(move |routing, _| {
+//!         routing.routes(move |route| {
+//!             routes_from_config(route, &route_config);
 //!         });
 //!     });
 //! # Ok::<(), laravel_rust_glide::GlideError>(())
@@ -41,7 +50,7 @@ mod url;
 pub use config::GlideConfig;
 pub use http::{
     GlideController, error_to_response, into_conditional_http_response, into_http_response,
-    parse_query_params, routes,
+    parse_query_params, routes, routes_from_config,
 };
 pub use provider::{GlideServiceProvider, configured_server, configured_url};
 pub use server::GlideServer;
@@ -52,8 +61,8 @@ pub use laravel_rust_glide_core::{
     GLOBAL_API_PARAMS, GlideColor, GlideError, ImageResponse, LocalStorage, MemoryStorage, NoStorage, Params,
     SecurityLimits, Server, ServerConfig, ServerFactory, Signature, SignatureAlgorithm, SignatureFactory,
     Storage, UrlBuilder, UrlBuilderFactory, build_sorted_query, detect_mime_type, format_expires_one_year,
-    format_http_date, params_from, php_http_build_query, php_urlencode, resolve_format, resolve_quality,
-    resolve_source_path, resolve_watermark_path, sanitize_prefix, sanitize_relative_path,
+    format_http_date, params_from, parse_query_string, php_http_build_query, php_urlencode, resolve_format,
+    resolve_quality, resolve_source_path, resolve_watermark_path, sanitize_prefix, sanitize_relative_path,
     validate_cache_path,
 };
 

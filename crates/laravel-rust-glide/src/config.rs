@@ -8,6 +8,7 @@ use laravel_rust_glide_core::{
     GlideError, Params, SecurityLimits, ServerConfig, Signature, SignatureAlgorithm, UrlBuilder,
     UrlBuilderFactory, sanitize_prefix,
 };
+use xxhash_rust::xxh3::xxh3_64;
 
 /// Typed Laravel configuration for the Glide image manipulation server and URL helper.
 ///
@@ -26,6 +27,13 @@ pub struct GlideConfig {
     pub source_path_prefix: String,
     /// Relative prefix within `cache_disk` (default: `"glide-cache"`).
     pub cache_path_prefix: String,
+    /// Optional explicit cache namespace isolating servers that share a cache disk and prefix.
+    ///
+    /// When `None` (the default), [`Self::server_config`] derives a deterministic namespace from
+    /// `source_disk`, `source_path_prefix`, `watermarks_disk`, and `watermarks_path_prefix` so
+    /// distinct configurations sharing a cache disk never serve each other's cached objects. Set
+    /// `Some(String::new())` to opt out of namespacing.
+    pub cache_namespace: Option<String>,
     /// Relative prefix within `watermarks_disk` (default: `""`).
     pub watermarks_path_prefix: String,
     /// Route prefix mounted by [`crate::routes`] (default: `"/img"`).
@@ -58,6 +66,7 @@ impl fmt::Debug for GlideConfig {
             .field("watermarks_disk", &self.watermarks_disk)
             .field("source_path_prefix", &self.source_path_prefix)
             .field("cache_path_prefix", &self.cache_path_prefix)
+            .field("cache_namespace", &self.cache_namespace)
             .field("watermarks_path_prefix", &self.watermarks_path_prefix)
             .field("route_prefix", &self.route_prefix)
             .field("base_url", &self.base_url)
@@ -81,6 +90,7 @@ impl Default for GlideConfig {
             watermarks_disk: None,
             source_path_prefix: String::new(),
             cache_path_prefix: "glide-cache".to_owned(),
+            cache_namespace: None,
             watermarks_path_prefix: String::new(),
             route_prefix: "/img".to_owned(),
             base_url: "/img".to_owned(),
@@ -101,12 +111,13 @@ impl GlideConfig {
     ///
     /// Recognized variables:
     /// `GLIDE_SOURCE_DISK`, `GLIDE_CACHE_DISK`, `GLIDE_WATERMARKS_DISK`,
-    /// `GLIDE_SOURCE_PATH_PREFIX`, `GLIDE_CACHE_PATH_PREFIX`, `GLIDE_WATERMARKS_PATH_PREFIX`,
-    /// `GLIDE_ROUTE_PREFIX`, `GLIDE_BASE_URL`, `GLIDE_SIGN_KEY`, `GLIDE_REQUIRE_SIGNATURE`,
-    /// `GLIDE_SIGNATURE_ALGORITHM` (`hmac-sha256` or `legacy-md5`),
+    /// `GLIDE_SOURCE_PATH_PREFIX`, `GLIDE_CACHE_PATH_PREFIX`, `GLIDE_CACHE_NAMESPACE`,
+    /// `GLIDE_WATERMARKS_PATH_PREFIX`, `GLIDE_ROUTE_PREFIX`, `GLIDE_BASE_URL`, `GLIDE_SIGN_KEY`,
+    /// `GLIDE_REQUIRE_SIGNATURE`, `GLIDE_SIGNATURE_ALGORITHM` (`hmac-sha256` or `legacy-md5`),
     /// `GLIDE_GROUP_CACHE_IN_FOLDERS`, `GLIDE_CACHE_WITH_FILE_EXTENSIONS`,
     /// `GLIDE_MAX_IMAGE_SIZE`, `GLIDE_MAX_WIDTH`, `GLIDE_MAX_HEIGHT`, `GLIDE_MAX_PIXELS`,
-    /// `GLIDE_MAX_INPUT_BYTES`, `GLIDE_MAX_WATERMARK_BYTES`, `GLIDE_MAX_DPR`, `GLIDE_MAX_ZOOM`,
+    /// `GLIDE_MAX_INPUT_BYTES`, `GLIDE_MAX_OUTPUT_BYTES`, `GLIDE_MAX_WATERMARK_BYTES`,
+    /// `GLIDE_MAX_QUERY_BYTES`, `GLIDE_MAX_CONCURRENT_RENDERS`, `GLIDE_MAX_DPR`, `GLIDE_MAX_ZOOM`,
     /// `GLIDE_MAX_BLUR`, `GLIDE_MAX_WATERMARK_DIMENSION`, `GLIDE_MAX_BORDER_WIDTH`.
     pub fn from_env(env: &Env) -> Result<Self, GlideError> {
         let mut config = Self::default();
@@ -126,6 +137,9 @@ impl GlideConfig {
         }
         if let Some(v) = env.get::<String>("GLIDE_CACHE_PATH_PREFIX") {
             config.cache_path_prefix = v;
+        }
+        if let Some(v) = env.get::<String>("GLIDE_CACHE_NAMESPACE") {
+            config.cache_namespace = Some(v);
         }
         if let Some(v) = env.get::<String>("GLIDE_WATERMARKS_PATH_PREFIX") {
             config.watermarks_path_prefix = v;
@@ -176,8 +190,17 @@ impl GlideConfig {
         if let Some(v) = env.get::<usize>("GLIDE_MAX_INPUT_BYTES") {
             config.limits.max_input_bytes = v;
         }
+        if let Some(v) = env.get::<usize>("GLIDE_MAX_OUTPUT_BYTES") {
+            config.limits.max_output_bytes = v;
+        }
         if let Some(v) = env.get::<usize>("GLIDE_MAX_WATERMARK_BYTES") {
             config.limits.max_watermark_bytes = v;
+        }
+        if let Some(v) = env.get::<usize>("GLIDE_MAX_QUERY_BYTES") {
+            config.limits.max_query_bytes = v;
+        }
+        if let Some(v) = env.get::<usize>("GLIDE_MAX_CONCURRENT_RENDERS") {
+            config.limits.max_concurrent_renders = v;
         }
         if let Some(v) = env.get::<f64>("GLIDE_MAX_DPR") {
             config.limits.max_dpr = v;
@@ -226,9 +249,27 @@ impl GlideConfig {
         let _ = sanitize_prefix(&self.source_path_prefix)?;
         let _ = sanitize_prefix(&self.cache_path_prefix)?;
         let _ = sanitize_prefix(&self.watermarks_path_prefix)?;
+        if let Some(ns) = &self.cache_namespace {
+            let _ = sanitize_prefix(ns)?;
+        }
         if self.require_signature && self.sign_key.as_deref().unwrap_or("").is_empty() {
             return Err(GlideError::InvalidConfig(
                 "GLIDE_SIGN_KEY is required when require_signature is enabled".to_owned(),
+            ));
+        }
+        if self.limits.max_output_bytes == 0 {
+            return Err(GlideError::InvalidConfig(
+                "limits.max_output_bytes must be greater than zero".to_owned(),
+            ));
+        }
+        if self.limits.max_query_bytes == 0 {
+            return Err(GlideError::InvalidConfig(
+                "limits.max_query_bytes must be greater than zero".to_owned(),
+            ));
+        }
+        if self.limits.max_concurrent_renders == 0 {
+            return Err(GlideError::InvalidConfig(
+                "limits.max_concurrent_renders must be greater than zero".to_owned(),
             ));
         }
         if !self.limits.max_dpr.is_finite() || self.limits.max_dpr <= 0.0 || self.limits.max_dpr > 8.0 {
@@ -262,6 +303,11 @@ impl GlideConfig {
         cfg.base_url = extract_base_path(&self.base_url);
         cfg.source_path_prefix = self.source_path_prefix.clone();
         cfg.cache_path_prefix = self.cache_path_prefix.clone();
+        cfg.cache_namespace = match &self.cache_namespace {
+            Some(ns) if ns.is_empty() => None,
+            Some(ns) => Some(sanitize_prefix(ns)?),
+            None => Some(self.derive_cache_namespace()?),
+        };
         cfg.watermarks_path_prefix = self.watermarks_path_prefix.clone();
         cfg.group_cache_in_folders = self.group_cache_in_folders;
         cfg.cache_with_file_extensions = self.cache_with_file_extensions;
@@ -284,6 +330,25 @@ impl GlideConfig {
             self.sign_key.as_deref().filter(|k| !k.is_empty()),
             self.signature_algorithm,
         )
+    }
+
+    fn derive_cache_namespace(&self) -> Result<String, GlideError> {
+        let src_prefix = sanitize_prefix(&self.source_path_prefix)?;
+        let wm_disk = self.watermarks_disk.as_deref().unwrap_or("");
+        let wm_prefix = sanitize_prefix(&self.watermarks_path_prefix)?;
+        let mut buf = Vec::with_capacity(
+            self.source_disk.len() + src_prefix.len() + wm_disk.len() + wm_prefix.len() + 32,
+        );
+        for part in [
+            self.source_disk.as_str(),
+            src_prefix.as_str(),
+            wm_disk,
+            wm_prefix.as_str(),
+        ] {
+            buf.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            buf.extend_from_slice(part.as_bytes());
+        }
+        Ok(format!("ns-{:016x}", xxh3_64(&buf)))
     }
 }
 

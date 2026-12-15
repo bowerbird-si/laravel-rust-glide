@@ -4,8 +4,13 @@
 
 use std::io::Cursor;
 
+use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder as _, Rgba, RgbaImage};
+use image::metadata::{LoopCount, Orientation};
+use image::{
+    AnimationDecoder as _, ExtendedColorType, Frame, ImageDecoder as _, ImageEncoder as _, ImageReader, Rgba,
+    RgbaImage,
+};
 use laravel_rust_image_core::{Alignment, Color as ImageColor, EncodedImage, Format, Image, ImageManager};
 
 use crate::color::GlideColor;
@@ -116,6 +121,10 @@ impl Api {
         {
             resolve_explicit_format(fm)?;
         }
+
+        // Enforce asymmetric width/height and pixel caps from encoded headers before allocating
+        // pixel buffers (accounting for EXIF auto-orientation when present).
+        pre_check_source_header(source, &self.limits)?;
 
         let manager = ImageManager::new(self.limits.source_image_options(true));
         let mut image = manager.read(source)?;
@@ -257,6 +266,59 @@ pub fn resolve_format(fm: Option<&str>, origin_format: Option<Format>) -> Result
         }
         _ => Ok(Format::Jpeg),
     }
+}
+
+pub(crate) fn resolve_explicit_format_for_precheck(raw: &str) -> Result<Format, GlideError> {
+    resolve_explicit_format(raw)
+}
+
+pub(crate) fn parse_focal_zoom_for_precheck(raw: Option<&str>) -> Option<f64> {
+    match parse_fit_mode(raw) {
+        FitMode::CropFocal { zoom, .. } => Some(zoom),
+        _ => None,
+    }
+}
+
+fn pre_check_source_header(source: &[u8], limits: &SecurityLimits) -> Result<(), GlideError> {
+    if source.len() > limits.max_input_bytes {
+        return Err(GlideError::LimitExceeded(format!(
+            "source image size {} exceeds maximum {} bytes",
+            source.len(),
+            limits.max_input_bytes
+        )));
+    }
+    let Ok(reader) = ImageReader::new(Cursor::new(source)).with_guessed_format() else {
+        return Ok(());
+    };
+    let Ok(mut decoder) = reader.into_decoder() else {
+        return Ok(());
+    };
+    let (raw_w, raw_h) = decoder.dimensions();
+    let (oriented_w, oriented_h) = match decoder.orientation().unwrap_or(Orientation::NoTransforms) {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (raw_h, raw_w),
+        _ => (raw_w, raw_h),
+    };
+    limits.check_dimensions(oriented_w, oriented_h)
+}
+
+fn pre_check_watermark_header(wm_bytes: &[u8], limits: &SecurityLimits) -> Result<(), GlideError> {
+    if wm_bytes.len() > limits.max_watermark_bytes {
+        return Err(GlideError::LimitExceeded(format!(
+            "watermark size {} exceeds maximum {} bytes",
+            wm_bytes.len(),
+            limits.max_watermark_bytes
+        )));
+    }
+    let Ok(reader) = ImageReader::new(Cursor::new(wm_bytes)).with_guessed_format() else {
+        return Ok(());
+    };
+    let Ok((raw_w, raw_h)) = reader.into_dimensions() else {
+        return Ok(());
+    };
+    limits.check_watermark_dimensions(raw_w, raw_h)
 }
 
 fn resolve_explicit_format(raw: &str) -> Result<Format, GlideError> {
@@ -877,6 +939,7 @@ fn apply_watermark<W: Storage>(
     }
 
     let wm_bytes = watermarks.read_bounded(&wm_path, limits.max_watermark_bytes)?;
+    pre_check_watermark_header(&wm_bytes, limits)?;
     let wm_manager = ImageManager::new(limits.watermark_image_options());
     let mut watermark = wm_manager.read(&wm_bytes)?;
     limits.check_watermark_dimensions(watermark.width(), watermark.height())?;
@@ -1067,11 +1130,53 @@ fn apply_border(
 
 // Lossless RGBA8 buffer round-trip through `laravel-rust-image-core` for pixel-level filters
 // (`Gamma`, `Sharpen`, `Pixelate`) not yet exposed directly on `laravel_rust_image_core::Image`.
+// Preserves all frames, delays, and loop counts on animated GIFs.
 fn transform_rgba_lossless(
     image: &mut Image,
     manager: &ImageManager,
-    transform: impl FnOnce(&mut RgbaImage),
+    mut transform: impl FnMut(&mut RgbaImage),
 ) -> Result<(), GlideError> {
+    if image.is_animated() {
+        let encoded_gif = image.encode(Format::Gif, None)?;
+        let decoder = GifDecoder::new(Cursor::new(encoded_gif.to_bytes()))
+            .map_err(laravel_rust_image_core::Error::from)?;
+        let loops = decoder.loop_count();
+        let frames = decoder
+            .into_frames()
+            .collect_frames()
+            .map_err(laravel_rust_image_core::Error::from)?;
+
+        let mut out_bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut out_bytes);
+            let repeat = match loops {
+                LoopCount::Infinite => Repeat::Infinite,
+                LoopCount::Finite(n) => Repeat::Finite(u16::try_from(n.get()).unwrap_or(u16::MAX)),
+            };
+            encoder
+                .set_repeat(repeat)
+                .map_err(laravel_rust_image_core::Error::from)?;
+
+            for frame in frames {
+                let left = frame.left();
+                let top = frame.top();
+                let delay = frame.delay();
+                let mut buf = frame.into_buffer();
+                transform(&mut buf);
+                encoder
+                    .encode_frame(Frame::from_parts(buf, left, top, delay))
+                    .map_err(laravel_rust_image_core::Error::from)?;
+            }
+        }
+
+        let mut reload_opts = manager.options().clone();
+        reload_opts.auto_orientation = false;
+        reload_opts.decode_animation = true;
+        reload_opts.max_input_bytes = out_bytes.len().max(reload_opts.max_input_bytes);
+        *image = ImageManager::new(reload_opts).read(&out_bytes)?;
+        return Ok(());
+    }
+
     let (w, h) = image.dimensions();
     let mut buf = RgbaImage::from_fn(w, h, |x, y| {
         let ch = image.pick_color(x, y).map_or([0, 0, 0, 0], ImageColor::channels);

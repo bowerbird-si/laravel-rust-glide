@@ -20,10 +20,12 @@ avif = ["laravel-rust-glide-core/avif"]
 
 [dependencies]
 base64.workspace = true
+futures-util.workspace = true
 laravel-rust.workspace = true
 laravel-rust-glide-core = { version = "0.1.0", path = "../laravel-rust-glide-core" }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 url.workspace = true
+xxhash-rust.workspace = true
 
 [dev-dependencies]
 laravel-rust-image-core.workspace = true
