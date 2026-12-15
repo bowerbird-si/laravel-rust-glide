@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-glide-conformance",
+    "description": "The PHP oracle for laravel-rust-glide's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "league/glide": "4.2.1"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
