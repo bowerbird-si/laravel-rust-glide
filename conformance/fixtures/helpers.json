@@ -1,10 +1,10 @@
 {
     "generated_by": {
         "generator": "conformance/php/generate.php",
-        "php": "8.5.12",
+        "php": "8.4.27",
         "extensions": {
-            "gd": "2.3.3",
-            "exif": "8.5.12"
+            "gd": "2.0.35",
+            "exif": "8.4.27"
         },
         "packages": {
             "intervention/gif": "5.0.3",
