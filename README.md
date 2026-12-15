@@ -6,10 +6,7 @@
 
 Rust port of [`league/glide`](https://github.com/thephpleague/glide): on-the-fly HTTP image manipulation server with signed URLs and disk caching.
 
-It aims to produce the same output as the PHP package on Laravel for Rust, and is tested against fixtures
-that PHP itself generates.
-
-**Status:** in development, not released yet.
+It serves resized, cropped, filtered, watermarked, and re-encoded images from configured Laravel for Rust storage disks on demand, with constant-time HMAC-SHA256 URL verification and pre-decode pixel limits.
 
 ## Quick start
 
@@ -19,15 +16,38 @@ laravel-rust-glide = { git = "https://github.com/bowerbird-si/laravel-rust-glide
 ```
 
 ```rust
-//! Quick start: the README shows this program, and CI builds and runs it.
+use laravel::Application;
+use laravel_rust_glide::{GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes};
 
-fn main() {
-    println!("laravel-rust-glide {}", laravel_rust_glide::version());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = GlideConfig::default();
+    config.sign_key = Some("example-secret-key".to_owned());
+    config = config
+        .with_default("fm", "webp")
+        .with_preset(
+            "thumb",
+            params_from([("w", "200"), ("h", "200"), ("fit", "crop")]),
+        );
+
+    let url_helper = GlideUrl::from_config(&config)?;
+    let signed_url = url_helper.preset("avatars/cat.png", "thumb")?;
+    println!("Signed Glide URL: {signed_url}");
+
+    let _builder = Application::configure()
+        .with_providers(|providers| {
+            providers.add(GlideServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                routes(route, "/img");
+            });
+        });
+
+    Ok(())
 }
 ```
 
-The same program is [`crates/laravel-rust-glide/examples/quickstart.rs`](https://github.com/bowerbird-si/laravel-rust-glide/blob/main/crates/laravel-rust-glide/examples/quickstart.rs);
-CI builds and runs it.
+The same program is [`crates/laravel-rust-glide/examples/quickstart.rs`](crates/laravel-rust-glide/examples/quickstart.rs); CI compiles it (it requires a running application and configured disks to serve requests).
 
 ## PHP parity
 
@@ -45,11 +65,16 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- **`signature.hmac`:** Signs URLs with HMAC-SHA256 and verifies every signature in constant time by default (`SignatureAlgorithm::HmacSha256`). Opt into `SignatureAlgorithm::LegacyMd5` (also verified in constant time) when verifying existing Glide 4.x URLs during migration.
+- **`api.encoder.unsupported-formats`:** Encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF (with the `avif` Cargo feature) via `laravel-rust-image-core`. Requests for `tiff`, `heic`, or `jxl` return `GlideError::UnsupportedFormat`.
+- **`api.encoder.progressive-interlace`:** `fm=pjpg` writes a standard baseline JPEG (`image/jpeg`, `.jpg` cache extension).
+- **`api.decoder.shrink-on-load`:** Decodes through `laravel-rust-image-core` under pre-decode dimension, pixel, and byte caps without native libjpeg or Imagick FFI.
+- **`server.temp-dir`:** Pure-Rust EXIF orientation decoding reads from memory and does not require a temporary directory on disk.
+- **Pixel-engine tolerances:** Resampling kernels, lossy JPEG/WebP quantization, and GD filter formulas produce small channel-level pixel differences compared to PHP GD; all 153 conformance cases assert exact dimensions, MIME types, and bounded per-channel pixel tolerances in `tests/conformance.rs`.
 
 ## Installation and configuration
 
-See the [guide](https://github.com/bowerbird-si/laravel-rust-glide/blob/main/docs/index.md).
+See the [guide](docs/index.md).
 
 ## Compatibility
 
@@ -61,21 +86,19 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-glide/blob/main/doc
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-46 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+48 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
 ## Related packages
 
 - [`laravel-go-glide`](https://github.com/bowerbird-si/laravel-go-glide): the Go version of this package.
+- [`laravel-rust-image`](https://github.com/bowerbird-si/laravel-rust-image) ([docs](https://oss.bowerbird.si/image/)): raster image decoding, transforms, and encoding used by Glide.
 <!-- /kit:related -->
 
 ## Contributing
 
-Issues and pull requests are welcome, of any size: bug reports, failing test cases, docs fixes, new
-features. Contributions written with AI coding agents are welcome too; please say what you checked. Run
-`scripts/kit ci` before opening a pull request, and see [CONTRIBUTING.md](CONTRIBUTING.md). If you aren't
-sure, open an issue first.
+Issues and pull requests are welcome, of any size: bug reports, failing test cases, docs fixes, and new features. Contributions written with AI coding agents are welcome too; please say what you checked. Run `scripts/kit ci` before opening a pull request, and see [CONTRIBUTING.md](CONTRIBUTING.md). If you aren't sure, open an issue first.
 
 ## Credits
 

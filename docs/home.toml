@@ -1,0 +1,70 @@
+tagline = "Rust port of league/glide: on-the-fly HTTP image manipulation server with signed URLs and disk caching."
+lead = "Serves resized, cropped, filtered, watermarked, and re-encoded images from Laravel for Rust storage disks on demand. Signs URLs with HMAC-SHA256 in constant time, enforces pre-decode pixel-bomb and path-traversal limits, and is verified against 153 PHP fixtures from league/glide 4.2.1."
+install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-glide laravel-rust-glide"
+
+[[feature]]
+title = "All 14 Glide manipulators"
+text = "Supports orientation, crop, all fit modes including focal zoom, brightness, contrast, gamma, sharpen, greyscale, sepia, flip, blur, pixelate, watermarks, background, and borders."
+
+[[feature]]
+title = "Constant-time signed URLs"
+text = "Verifies HMAC-SHA256 signatures in constant time before any disk read or decode, with an opt-in legacy MD5 mode for migrating existing URLs."
+
+[[feature]]
+title = "Pre-decode pixel-bomb caps"
+text = "Bounds width, height, total pixels, DPR, focal zoom, blur passes, border width, watermark size, and query parameter counts before decoding raster bytes."
+
+[[feature]]
+title = "Disk caching with HTTP headers"
+text = "Caches rendered variants on any Laravel storage disk using xxh3 cache keys and returns Content-Type, Content-Length, Cache-Control, Expires, ETag, and 304 Not Modified."
+
+[[feature]]
+title = "Isolated watermark storage"
+text = "Loads watermarks strictly from a dedicated watermarks disk with traversal, absolute-path, and symlink-escape rejection."
+
+[[feature]]
+title = "Framework-free core crate"
+text = "Use laravel-rust-glide-core directly in any Rust service, worker, or CLI without depending on Laravel for Rust."
+
+[[example]]
+title = "Mount the signed image route"
+text = "Register GlideServiceProvider, mount routes, and generate signed preset URLs with GlideUrl."
+lang = "rust"
+code = """
+use laravel::Application;
+use laravel_rust_glide::{GlideConfig, GlideServiceProvider, GlideUrl, params_from, routes};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = GlideConfig::default();
+    config.sign_key = Some("example-secret-key".to_owned());
+    config = config
+        .with_default("fm", "webp")
+        .with_preset("thumb", params_from([("w", "200"), ("h", "200"), ("fit", "crop")]));
+
+    let signed = GlideUrl::from_config(&config)?.preset("avatars/cat.png", "thumb")?;
+    println!("{signed}");
+
+    let _builder = Application::configure()
+        .with_providers(|providers| { providers.add(GlideServiceProvider); })
+        .with_routing(|routing, _| { routing.routes(|route| routes(route, "/img")); });
+    Ok(())
+}
+"""
+
+[[example]]
+title = "Run the framework-free server"
+text = "Use ServerFactory::create_local in standalone Rust services without Laravel."
+lang = "rust"
+code = """
+use std::path::Path;
+use laravel_rust_glide_core::{GlideError, ImageResponse, ServerConfig, ServerFactory, Signature, params_from};
+
+fn render(src: &Path, cache: &Path, key: &str) -> Result<ImageResponse, GlideError> {
+    let signer = Signature::new(key)?;
+    let mut config = ServerConfig::default();
+    config.signature = Some(signer.clone());
+    let server = ServerFactory::create_local(src, cache, config)?;
+    let signed = signer.add_signature("banner.png", &params_from([("w", "320"), ("fm", "webp")]));
+    server.get_image_response("banner.png", &signed)
+}
+"""
