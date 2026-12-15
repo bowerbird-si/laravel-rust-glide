@@ -27,7 +27,7 @@ count = 153
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
 # --- Manipulators ---
@@ -35,191 +35,325 @@ verified = 2026-12-15
 [[ability]]
 id = "manipulator.orientation"
 upstream = "Manipulators\\Orientation (or: auto, 0, 90, 180, 270)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_orientation",
+    "conformance/cases/manipulators.json#or-auto-exif6",
+    "conformance/cases/manipulators.json#or-90",
+]
 
 [[ability]]
 id = "manipulator.crop"
 upstream = "Manipulators\\Crop (crop=w,h,x,y with boundary clamping)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_crop",
+    "conformance/cases/manipulators.json#crop-top-left",
+    "conformance/cases/manipulators.json#crop-clamped",
+]
 
 [[ability]]
 id = "manipulator.size.contain"
 upstream = "Manipulators\\Size (w, h, fit=contain)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_contain",
+    "conformance/cases/manipulators.json#size-contain-default",
+    "conformance/cases/manipulators.json#size-contain-upscale",
+]
 
 [[ability]]
 id = "manipulator.size.max"
 upstream = "Manipulators\\Size (fit=max)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_max",
+    "conformance/cases/manipulators.json#size-max-downscale",
+    "conformance/cases/manipulators.json#size-max-no-upscale",
+]
 
 [[ability]]
 id = "manipulator.size.fill"
 upstream = "Manipulators\\Size (fit=fill)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_fill",
+    "conformance/cases/manipulators.json#size-fill-no-upscale",
+    "conformance/cases/manipulators.json#size-fill-downscale",
+]
 
 [[ability]]
 id = "manipulator.size.fill-max"
 upstream = "Manipulators\\Size (fit=fill-max)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_fill_max",
+    "conformance/cases/manipulators.json#size-fill-max-upscale",
+]
 
 [[ability]]
 id = "manipulator.size.stretch"
 upstream = "Manipulators\\Size (fit=stretch)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_stretch",
+    "conformance/cases/manipulators.json#size-stretch",
+]
 
 [[ability]]
 id = "manipulator.size.cover"
 upstream = "Manipulators\\Size (fit=cover|crop and 9 anchor positions)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_cover",
+    "conformance/cases/manipulators.json#size-cover-center",
+    "conformance/cases/manipulators.json#size-crop-top-left",
+]
 
 [[ability]]
 id = "manipulator.size.crop-focal"
 upstream = "Manipulators\\Size (fit=crop-x-y[-zoom] focal point crop)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_crop_focal",
+    "conformance/cases/manipulators.json#size-crop-focal-25-25",
+    "conformance/cases/manipulators.json#size-crop-focal-75-75-2",
+]
 
 [[ability]]
 id = "manipulator.size.dpr"
 upstream = "Manipulators\\Size (dpr device pixel ratio scaling)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_dpr",
+    "conformance/cases/manipulators.json#size-dpr-2",
+]
 
 [[ability]]
 id = "manipulator.size.max-image-size"
 upstream = "Manipulators\\Size (max_image_size area cap)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_size_max_image_size",
+    "conformance/cases/manipulators.json#size-max-image-size",
+]
 
 [[ability]]
 id = "manipulator.brightness"
 upstream = "Manipulators\\Brightness (bri)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_brightness",
+    "conformance/cases/manipulators.json#bri-plus-30",
+]
 
 [[ability]]
 id = "manipulator.contrast"
 upstream = "Manipulators\\Contrast (con)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_contrast",
+    "conformance/cases/manipulators.json#con-plus-30",
+]
 
 [[ability]]
 id = "manipulator.gamma"
 upstream = "Manipulators\\Gamma (gam)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_gamma",
+    "conformance/cases/manipulators.json#gam-2.0",
+]
 
 [[ability]]
 id = "manipulator.sharpen"
 upstream = "Manipulators\\Sharpen (sharp)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_sharpen",
+    "conformance/cases/manipulators.json#sharp-50",
+]
 
 [[ability]]
 id = "manipulator.filter.greyscale"
 upstream = "Manipulators\\Filter (filt=greyscale)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_filter_greyscale",
+    "conformance/cases/manipulators.json#filt-greyscale",
+]
 
 [[ability]]
 id = "manipulator.filter.sepia"
 upstream = "Manipulators\\Filter (filt=sepia)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_filter_sepia",
+    "conformance/cases/manipulators.json#filt-sepia",
+]
 
 [[ability]]
 id = "manipulator.flip"
 upstream = "Manipulators\\Flip (flip=h|v|both)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_flip",
+    "conformance/cases/manipulators.json#flip-h",
+    "conformance/cases/manipulators.json#flip-both",
+]
 
 [[ability]]
 id = "manipulator.blur"
 upstream = "Manipulators\\Blur (blur)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_blur",
+    "conformance/cases/manipulators.json#blur-5",
+]
 
 [[ability]]
 id = "manipulator.pixelate"
 upstream = "Manipulators\\Pixelate (pixel)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_pixelate",
+    "conformance/cases/manipulators.json#pixel-4",
+]
 
 [[ability]]
 id = "manipulator.watermark"
 upstream = "Manipulators\\Watermark (mark, markw, markh, markx, marky, markpad, markfit, markpos, markalpha)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_watermark",
+    "conformance/cases/manipulators.json#mark-default",
+    "conformance/cases/manipulators.json#mark-relative-pad",
+]
 
 [[ability]]
 id = "manipulator.background"
 upstream = "Manipulators\\Background (bg)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_background",
+    "conformance/cases/manipulators.json#bg-hex-red",
+    "conformance/cases/manipulators.json#bg-argb-blue",
+]
 
 [[ability]]
 id = "manipulator.border.overlay"
 upstream = "Manipulators\\Border (border=<w>,<color>,overlay)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_border_overlay",
+    "conformance/cases/manipulators.json#border-overlay",
+]
 
 [[ability]]
 id = "manipulator.border.shrink"
 upstream = "Manipulators\\Border (border=<w>,<color>,shrink)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_border_shrink",
+    "conformance/cases/manipulators.json#border-shrink",
+]
 
 [[ability]]
 id = "manipulator.border.expand"
 upstream = "Manipulators\\Border (border=<w>,<color>,expand)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::manipulator_border_expand",
+    "conformance/cases/manipulators.json#border-expand",
+    "conformance/cases/manipulators.json#border-dpr2-expand",
+]
 
 [[ability]]
 id = "helper.color"
 upstream = "Manipulators\\Helpers\\Color (named, 3/4/6/8-digit hex/ARGB)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::helpers_color",
+    "conformance/cases/helpers.json#color-named-rebeccapurple",
+    "conformance/cases/helpers.json#color-long-argb-25ff8040",
+]
 
 [[ability]]
 id = "helper.dimension"
 upstream = "Manipulators\\Helpers\\Dimension (pixels with dpr, relative w/h)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::helpers_dimension",
+    "conformance/cases/helpers.json#dim-px-10.5-dpr2",
+    "conformance/cases/helpers.json#dim-rel-25w",
+]
 
 # --- API, Decoder and Encoder ---
 
 [[ability]]
 id = "api.pipeline"
 upstream = "Api\\Api (run pipeline ordering and getApiParams)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::api_combined_pipeline",
+    "conformance/cases/manipulators.json#pipeline-combined",
+]
 
 [[ability]]
 id = "api.encoder.format"
 upstream = "Api\\Encoder (fm format selection, source fallback, validation)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::encoder_format_and_quality",
+    "conformance/cases/manipulators.json#encode-fm-webp",
+    "conformance/cases/manipulators.json#encode-fm-invalid-error",
+]
 
 [[ability]]
 id = "api.encoder.quality"
 upstream = "Api\\Encoder (q quality 0..100, default 85)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::encoder_format_and_quality",
+    "conformance/cases/manipulators.json#encode-quality-compare",
+]
 
 [[ability]]
 id = "api.encoder.unsupported-formats"
 upstream = "Api\\Encoder (tiff, heic, jxl formats)"
 status = "diverged"
 core = false
-reason = "Built on laravel-rust-image-core, which encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF; TIFF, HEIC, and JXL are rejected with Error::UnsupportedFormat."
+reason = "Built on laravel-rust-image-core, which encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF; TIFF, HEIC, and JXL are rejected with GlideError::UnsupportedFormat."
 
 [[ability]]
 id = "api.encoder.progressive-interlace"
@@ -240,44 +374,76 @@ reason = "Decodes through laravel-rust-image-core with strict pre-decode dimensi
 [[ability]]
 id = "server.source-path"
 upstream = "Server::getSourcePath (base_url, source_path_prefix, percent-decoding)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "crates/laravel-rust-glide-core/tests/security.rs::rejects_path_traversal_and_absolute_paths_everywhere",
+    "conformance/cases/server.json#source-path-base-and-prefix",
+]
 
 [[ability]]
 id = "server.cache-path"
 upstream = "Server::getCachePath (xxh3 key, folder grouping, prefix, extensions, custom callable)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_custom_cache_path_resolver",
+    "conformance/cases/server.json#cache-path-default",
+    "conformance/cases/server.json#cache-path-with-pjpg-ext",
+]
 
 [[ability]]
 id = "server.params-merge"
 upstream = "Server::getAllParams (defaults, comma-separated presets, param filtering)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "conformance/cases/server.json#params-preset-override",
+    "conformance/cases/server.json#params-filters-unknown",
+]
 
 [[ability]]
 id = "server.make-image"
 upstream = "Server::makeImage (cache hit/miss orchestration)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "conformance/cases/server.json#server-make-and-cache-lifecycle",
+]
 
 [[ability]]
 id = "server.cache-management"
 upstream = "Server::sourceFileExists, cacheFileExists, deleteCache"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "conformance/cases/server.json#server-delete-cache-flat-error",
+]
 
 [[ability]]
 id = "server.response"
 upstream = "Server::getImageResponse / PsrResponseFactory / outputImage (HTTP headers)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "conformance/cases/server.json#server-psr-response",
+]
 
 [[ability]]
 id = "server.base64"
 upstream = "Server::getImageAsBase64 (data URI encoding)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "conformance/cases/server.json#server-base64",
+]
 
 [[ability]]
 id = "server.temp-dir"
@@ -289,8 +455,11 @@ reason = "Pure-Rust EXIF orientation decoding operates directly in memory and ne
 [[ability]]
 id = "server.factory"
 upstream = "ServerFactory::create (config-driven server builder)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/security.rs::local_storage_blocks_symlink_escape_outside_root",
+]
 
 # --- Signatures and URL Builder ---
 
@@ -304,11 +473,21 @@ reason = "Signs URLs with HMAC-SHA256 and verifies every signature in constant t
 [[ability]]
 id = "signature.legacy-md5"
 upstream = "Signatures\\Signature (Glide 4.x MD5 URL signature format)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::signatures_legacy_md5_and_url_builder",
+    "conformance/cases/signatures.json#sig-generate-sorted-params",
+    "conformance/cases/signatures.json#sig-validate-valid",
+]
 
 [[ability]]
 id = "url-builder.get-url"
 upstream = "Urls\\UrlBuilder / UrlBuilderFactory (base URL, ports, protocol-relative, signing)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+    "crates/laravel-rust-glide-core/tests/conformance.rs::signatures_legacy_md5_and_url_builder",
+    "conformance/cases/signatures.json#url-signed-with-base-path",
+    "conformance/cases/signatures.json#url-protocol-relative",
+]

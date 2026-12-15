@@ -1,0 +1,27 @@
+[package]
+name = "laravel-rust-glide-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+laravel-rust-glide-core = { path = "../crates/laravel-rust-glide-core" }
+laravel-rust-image-core = { version = "0.3", default-features = false }
+
+[[bin]]
+name = "parse_params_and_paths"
+path = "fuzz_targets/parse_params_and_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manipulate_pipeline"
+path = "fuzz_targets/manipulate_pipeline.rs"
+test = false
+doc = false
+bench = false

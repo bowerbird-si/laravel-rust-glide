@@ -1,0 +1,40 @@
+[package]
+name = "laravel-rust-glide-core"
+description = "Rust port of league/glide: framework-free HTTP image manipulation server, URL signing and disk caching. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-glide-core"
+readme = "README.md"
+keywords = ["laravel", "glide", "league", "image", "resize"]
+categories = ["multimedia::images", "web-programming"]
+include = ["src/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[features]
+default = []
+avif = ["laravel-rust-image-core/avif"]
+
+[dependencies]
+base64.workspace = true
+hmac.workspace = true
+image.workspace = true
+laravel-rust-image-core.workspace = true
+md-5.workspace = true
+percent-encoding.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+url.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true
