@@ -1,6 +1,6 @@
 tagline = "Rust port of league/glide: on-the-fly HTTP image manipulation server with signed URLs and disk caching."
 lead = "Serves resized, cropped, filtered, watermarked, and re-encoded images from Laravel for Rust storage disks on demand. Signs URLs with HMAC-SHA256 in constant time, enforces pre-decode pixel-bomb and path-traversal limits, and is verified against 153 PHP fixtures from league/glide 4.2.1."
-install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-glide laravel-rust-glide"
+install = "cargo add laravel-rust-glide"
 
 [[feature]]
 title = "All 14 Glide manipulators"

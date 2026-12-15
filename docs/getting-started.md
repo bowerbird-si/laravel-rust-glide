@@ -12,14 +12,14 @@ Install laravel-rust-glide, register its service provider and route, configure y
 Add `laravel-rust-glide` to your application:
 
 ```shellscript
-cargo add --git https://github.com/bowerbird-si/laravel-rust-glide laravel-rust-glide
+cargo add laravel-rust-glide
 ```
 
 Enable the optional `avif` feature if you want AVIF encoding:
 
 ```toml
 [dependencies]
-laravel-rust-glide = { git = "https://github.com/bowerbird-si/laravel-rust-glide", features = ["avif"] }
+laravel-rust-glide = { version = "0.1", features = ["avif"] }
 ```
 
 If you want the framework-free server, manipulators, and URL signer without Laravel for Rust, depend on `laravel-rust-glide-core` directly.
