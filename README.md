@@ -56,12 +56,12 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-glide/blob/main/doc
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-glide` | none | — | — | 1.99 |
+| `laravel-rust-glide` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
 | `laravel-rust-glide-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-41 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+46 tests · 153 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

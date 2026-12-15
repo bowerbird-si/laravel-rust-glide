@@ -3,8 +3,8 @@ name = "laravel-rust-glide"
 description = "Rust port of league/glide: on-the-fly HTTP image manipulation server with signed URLs and disk caching. Community package, not affiliated with Laravel."
 documentation = "https://docs.rs/laravel-rust-glide"
 readme = "README.md"
-keywords = ["laravel", "glide", "league"]
-categories = ["web-programming"]
+keywords = ["laravel", "glide", "league", "image", "resize"]
+categories = ["web-programming", "multimedia::images"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 version.workspace = true
 edition.workspace = true
@@ -14,7 +14,21 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+avif = ["laravel-rust-glide-core/avif"]
+
 [dependencies]
+base64.workspace = true
+laravel-rust.workspace = true
+laravel-rust-glide-core = { version = "0.1.0", path = "../laravel-rust-glide-core" }
+tokio = { workspace = true, features = ["rt"] }
+url.workspace = true
+
+[dev-dependencies]
+laravel-rust-image-core.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
