@@ -109,7 +109,7 @@ pub async fn purge_cached_variants(
 
 ### How it works and pitfalls
 
-With `group_cache_in_folders = true`, every variant of `avatars/42.png` lives under `<cache_path_prefix>/avatars/42.png/<xxh3-hash>`. `delete_cache` removes that directory recursively on the cache disk.
+With `group_cache_in_folders = true`, every variant of `avatars/42.png` lives under `<cache_path_prefix>/<namespace>/avatars/42.png/<xxh3-hash>`. `delete_cache` removes only direct leaf files inside that per-source cache folder (never deleting nested subdirectories for other source paths), and returns `GlideError::CacheDeletionUnsupported` when a custom `cache_path_resolver` is configured.
 
 ## Framework-free local server with `laravel-rust-glide-core`
 

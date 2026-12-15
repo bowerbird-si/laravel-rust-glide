@@ -298,7 +298,7 @@ fn config_loads_env_overrides_and_redacts_debug() {
     assert!(debug.contains("[REDACTED]"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn serves_filename_with_spaces_through_laravel_router_and_coalesces_concurrent_misses() {
     let source_dir = tempfile::tempdir().expect("source dir");
     let cache_dir = tempfile::tempdir().expect("cache dir");
@@ -459,6 +459,62 @@ async fn laravel_shared_cache_auto_namespaces_distinct_source_prefixes() {
                 .await
                 .expect("nested preserved")
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conditional_304_enforces_current_limits_and_rejects_stale_sidecar() {
+    let source_dir = tempfile::tempdir().expect("source dir");
+    let cache_dir = tempfile::tempdir().expect("cache dir");
+
+    let mut cfg = GlideConfig::default();
+    cfg.source_disk = "glide-source".to_owned();
+    cfg.cache_disk = "glide-cache".to_owned();
+    cfg.require_signature = false;
+
+    let app = build_app(source_dir.path(), cache_dir.path(), None, cfg.clone());
+    app.boot().await.expect("boot app");
+
+    app.scope(|| async {
+        storage::disk("glide-source")
+            .expect("src")
+            .put(
+                "sample.png",
+                make_synthetic_png(32, 32, Color::rgb(100, 150, 200)),
+            )
+            .await
+            .expect("put src");
+
+        let server = GlideServer::from_config(&cfg).expect("server");
+        let resp1 = GlideController::serve(&server, "/img/sample.png", Some("fm=png"), None).await;
+        assert_eq!(resp1.status(), StatusCode::OK);
+        let etag1 = resp1.headers()["etag"].to_str().expect("etag").to_owned();
+
+        // 1. Tightened max_output_bytes rejects conditional GET instead of returning 304.
+        let mut tight_cfg = cfg.clone();
+        tight_cfg.limits.max_output_bytes = 16;
+        let tight_server = GlideServer::from_config(&tight_cfg).expect("tight");
+        let rejected =
+            GlideController::serve(&tight_server, "/img/sample.png", Some("fm=png"), Some(&etag1)).await;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Replacing the cached body without updating the sidecar invalidates the sidecar so
+        //    conditional GET falls back to 200 OK with the new ETag (never stale 304).
+        let cache_key = server
+            .get_cache_path("/img/sample.png", &params_from([("fm", "png")]))
+            .expect("cache key");
+        let replacement = make_synthetic_png(48, 48, Color::rgb(200, 40, 40));
+        storage::disk("glide-cache")
+            .expect("cache")
+            .put(&cache_key, replacement)
+            .await
+            .expect("overwrite body only");
+
+        let reval = GlideController::serve(&server, "/img/sample.png", Some("fm=png"), Some(&etag1)).await;
+        assert_eq!(reval.status(), StatusCode::OK);
+        let etag2 = reval.headers()["etag"].to_str().expect("etag2").to_owned();
+        assert_ne!(etag1, etag2);
     })
     .await;
 }

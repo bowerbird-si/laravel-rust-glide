@@ -387,12 +387,13 @@ tests = [
 
 [[ability]]
 id = "server.cache-path"
-upstream = "Server::getCachePath (xxh3 key, folder grouping, prefix, extensions, custom callable)"
+upstream = "Server::getCachePath (xxh3 key, folder grouping, prefix, extensions restricted to raster allowlist, optional cache_namespace, custom callable)"
 status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
     "crates/laravel-rust-glide-core/tests/conformance.rs::server_custom_cache_path_resolver",
+    "crates/laravel-rust-glide-core/tests/security.rs::cache_extensions_output_budget_decimal_precheck_and_query_limits",
     "conformance/cases/server.json#cache-path-default",
     "conformance/cases/server.json#cache-path-with-pjpg-ext",
 ]
@@ -420,11 +421,12 @@ tests = [
 
 [[ability]]
 id = "server.cache-management"
-upstream = "Server::sourceFileExists, cacheFileExists, deleteCache"
+upstream = "Server::sourceFileExists, cacheFileExists, deleteCache (leaf-file-only deletion; rejects custom resolvers)"
 status = "covered"
 core = true
 tests = [
     "crates/laravel-rust-glide-core/tests/conformance.rs::server_paths_params_and_lifecycle",
+    "crates/laravel-rust-glide-core/tests/security.rs::cache_namespace_isolates_shared_cache_and_leaf_delete_preserves_siblings",
     "conformance/cases/server.json#server-delete-cache-flat-error",
 ]
 

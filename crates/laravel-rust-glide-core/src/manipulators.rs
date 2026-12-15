@@ -6,9 +6,9 @@ use std::io::Cursor;
 
 use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::png::PngEncoder;
-use image::metadata::{LoopCount, Orientation};
+use image::metadata::LoopCount;
 use image::{
-    AnimationDecoder as _, ExtendedColorType, Frame, ImageDecoder as _, ImageEncoder as _, ImageReader, Rgba,
+    AnimationDecoder as _, ExtendedColorType, Frame, ImageEncoder as _, ImageFormat, ImageReader, Rgba,
     RgbaImage,
 };
 use laravel_rust_image_core::{Alignment, Color as ImageColor, EncodedImage, Format, Image, ImageManager};
@@ -129,6 +129,8 @@ impl Api {
         let manager = ImageManager::new(self.limits.source_image_options(true));
         let mut image = manager.read(source)?;
         let origin_format = image.source_format();
+        let target_format = resolve_format(requested_fm, origin_format)?;
+        let preserve_animation = image.is_animated() && target_format == Format::Gif;
 
         // Enforce primary width/height/pixel limits on decoded image.
         self.limits.check_dimensions(image.width(), image.height())?;
@@ -148,11 +150,9 @@ impl Api {
         // 5. Contrast (`con`)
         apply_contrast(&mut image, params);
 
-        // 6. Gamma (`gam`)
-        apply_gamma(&mut image, params, &manager)?;
-
-        // 7. Sharpen (`sharp`)
-        apply_sharpen(&mut image, params, &manager)?;
+        // 6 & 7. Gamma (`gam`) and Sharpen (`sharp`) — fused into one RGBA pass when both apply
+        // so animated GIFs do not suffer an extra intermediate palette quantization.
+        apply_gamma_and_sharpen(&mut image, params, &manager, preserve_animation)?;
 
         // 8. Filter (`filt`)
         apply_filter(&mut image, params);
@@ -164,7 +164,7 @@ impl Api {
         apply_blur(&mut image, params, &self.limits);
 
         // 11. Pixelate (`pixel`)
-        apply_pixelate(&mut image, params, &manager)?;
+        apply_pixelate(&mut image, params, &manager, preserve_animation)?;
 
         // 12. Watermark (`mark*`)
         apply_watermark(
@@ -290,18 +290,44 @@ fn pre_check_source_header(source: &[u8], limits: &SecurityLimits) -> Result<(),
     let Ok(reader) = ImageReader::new(Cursor::new(source)).with_guessed_format() else {
         return Ok(());
     };
-    let Ok(mut decoder) = reader.into_decoder() else {
+    let guessed = reader.format();
+    // `into_dimensions()` inspects only fixed-size container headers without parsing or
+    // allocating untrusted EXIF/WebP metadata chunks; full container/EXIF validation is
+    // performed immediately afterward by `laravel-rust-image-core::ImageManager::read`.
+    let Ok((raw_w, raw_h)) = reader.into_dimensions() else {
         return Ok(());
     };
-    let (raw_w, raw_h) = decoder.dimensions();
-    let (oriented_w, oriented_h) = match decoder.orientation().unwrap_or(Orientation::NoTransforms) {
-        Orientation::Rotate90
-        | Orientation::Rotate270
-        | Orientation::Rotate90FlipH
-        | Orientation::Rotate270FlipH => (raw_h, raw_w),
-        _ => (raw_w, raw_h),
-    };
-    limits.check_dimensions(oriented_w, oriented_h)
+    if raw_w == 0 || raw_h == 0 {
+        return Err(GlideError::LimitExceeded(
+            "image dimensions must be greater than zero".to_owned(),
+        ));
+    }
+    let pixels = u64::from(raw_w) * u64::from(raw_h);
+    if pixels > limits.max_pixels {
+        return Err(GlideError::LimitExceeded(format!(
+            "pixel count {pixels} exceeds maximum {}",
+            limits.max_pixels
+        )));
+    }
+    // Orientation-invariant asymmetric bounds: no 90/270-degree EXIF rotation can satisfy
+    // `max_width x max_height` if the smaller side exceeds min(max_w, max_h) or the larger
+    // side exceeds max(max_w, max_h).
+    let max_axis = limits.max_width.max(limits.max_height);
+    let min_axis = limits.max_width.min(limits.max_height);
+    if raw_w.max(raw_h) > max_axis || raw_w.min(raw_h) > min_axis {
+        return Err(GlideError::LimitExceeded(format!(
+            "dimensions {raw_w}x{raw_h} exceed maximum {}x{}",
+            limits.max_width, limits.max_height
+        )));
+    }
+    // For formats without EXIF rotation, enforce exact axis order immediately before decode.
+    if matches!(
+        guessed,
+        Some(ImageFormat::Png | ImageFormat::Gif | ImageFormat::Bmp)
+    ) {
+        limits.check_dimensions(raw_w, raw_h)?;
+    }
+    Ok(())
 }
 
 fn pre_check_watermark_header(wm_bytes: &[u8], limits: &SecurityLimits) -> Result<(), GlideError> {
@@ -710,32 +736,24 @@ fn parse_signed_range(raw: Option<&str>, min: i32, max: i32) -> Option<i32> {
     (min..=max).contains(&val).then_some(val)
 }
 
-// 6. Gamma (`gam` in 0.1..=9.99)
-fn apply_gamma(image: &mut Image, params: &Params, manager: &ImageManager) -> Result<(), GlideError> {
-    let Some(raw) = params.get("gam") else {
-        return Ok(());
-    };
+// 6 & 7. Gamma (`gam` in 0.1..=9.99) and Sharpen (`sharp` in 0..=100)
+fn parse_gamma_lut(params: &Params) -> Option<[u8; 256]> {
+    let raw = params.get("gam")?;
     if raw.is_empty() {
-        return Ok(());
+        return None;
     }
     let bytes = raw.as_bytes();
     if !bytes[0].is_ascii_digit() {
-        return Ok(());
+        return None;
     }
     let rest = raw[1..].trim_start_matches('.');
     if !rest.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(());
+        return None;
     }
-    let Ok(gamma) = raw.parse::<f64>() else {
-        return Ok(());
-    };
-    if !(0.1..=9.99).contains(&gamma) {
-        return Ok(());
+    let gamma = raw.parse::<f64>().ok()?;
+    if !(0.1..=9.99).contains(&gamma) || (gamma - 1.0).abs() < f64::EPSILON {
+        return None;
     }
-    if (gamma - 1.0).abs() < f64::EPSILON {
-        return Ok(());
-    }
-
     let inv = 1.0 / gamma;
     let mut lut = [0u8; 256];
     for (i, slot) in lut.iter_mut().enumerate() {
@@ -743,32 +761,19 @@ fn apply_gamma(image: &mut Image, params: &Params, manager: &ImageManager) -> Re
             .round()
             .clamp(0.0, 255.0) as u8;
     }
-
-    transform_rgba_lossless(image, manager, |buf| {
-        for pixel in buf.pixels_mut() {
-            pixel.0[0] = lut[usize::from(pixel.0[0])];
-            pixel.0[1] = lut[usize::from(pixel.0[1])];
-            pixel.0[2] = lut[usize::from(pixel.0[2])];
-        }
-    })
+    Some(lut)
 }
 
-// 7. Sharpen (`sharp` in 0..=100)
-fn apply_sharpen(image: &mut Image, params: &Params, manager: &ImageManager) -> Result<(), GlideError> {
-    let Some(raw) = params.get("sharp") else {
-        return Ok(());
-    };
-    let Some(val) = parse_php_numeric(raw) else {
-        return Ok(());
-    };
+fn parse_sharpen_kernel(params: &Params) -> Option<[[f64; 3]; 3]> {
+    let raw = params.get("sharp")?;
+    let val = parse_php_numeric(raw)?;
     if !(0.0..=100.0).contains(&val) {
-        return Ok(());
+        return None;
     }
     let level = val as u32;
     if level == 0 {
-        return Ok(());
+        return None;
     }
-
     // Matches Intervention Image GD SharpenModifier 3x3 convolution kernel.
     let min = if level >= 10 {
         f64::from(level) * -0.01
@@ -777,35 +782,57 @@ fn apply_sharpen(image: &mut Image, params: &Params, manager: &ImageManager) -> 
     };
     let max = f64::from(level) * -0.025;
     let center = -(4.0 * min + 4.0 * max) + 1.0;
-    let kernel = [[min, max, min], [max, center, max], [min, max, min]];
+    Some([[min, max, min], [max, center, max], [min, max, min]])
+}
 
-    transform_rgba_lossless(image, manager, |buf| {
-        let (w, h) = buf.dimensions();
-        let src = buf.clone();
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0.0_f64; 3];
-                for (ky, row) in kernel.iter().enumerate() {
-                    let sy = (i64::from(y) + ky as i64 - 1).clamp(0, i64::from(h - 1)) as u32;
-                    for (kx, &weight) in row.iter().enumerate() {
-                        let sx = (i64::from(x) + kx as i64 - 1).clamp(0, i64::from(w - 1)) as u32;
-                        let p = src.get_pixel(sx, sy).0;
-                        acc[0] += f64::from(p[0]) * weight;
-                        acc[1] += f64::from(p[1]) * weight;
-                        acc[2] += f64::from(p[2]) * weight;
+fn apply_gamma_and_sharpen(
+    image: &mut Image,
+    params: &Params,
+    manager: &ImageManager,
+    preserve_animation: bool,
+) -> Result<(), GlideError> {
+    let gamma_lut = parse_gamma_lut(params);
+    let sharpen_kernel = parse_sharpen_kernel(params);
+    if gamma_lut.is_none() && sharpen_kernel.is_none() {
+        return Ok(());
+    }
+
+    transform_rgba_lossless(image, manager, preserve_animation, |buf| {
+        if let Some(ref lut) = gamma_lut {
+            for pixel in buf.pixels_mut() {
+                pixel.0[0] = lut[usize::from(pixel.0[0])];
+                pixel.0[1] = lut[usize::from(pixel.0[1])];
+                pixel.0[2] = lut[usize::from(pixel.0[2])];
+            }
+        }
+        if let Some(ref kernel) = sharpen_kernel {
+            let (w, h) = buf.dimensions();
+            let src = buf.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    let mut acc = [0.0_f64; 3];
+                    for (ky, row) in kernel.iter().enumerate() {
+                        let sy = (i64::from(y) + ky as i64 - 1).clamp(0, i64::from(h - 1)) as u32;
+                        for (kx, &weight) in row.iter().enumerate() {
+                            let sx = (i64::from(x) + kx as i64 - 1).clamp(0, i64::from(w - 1)) as u32;
+                            let p = src.get_pixel(sx, sy).0;
+                            acc[0] += f64::from(p[0]) * weight;
+                            acc[1] += f64::from(p[1]) * weight;
+                            acc[2] += f64::from(p[2]) * weight;
+                        }
                     }
+                    let a = src.get_pixel(x, y).0[3];
+                    buf.put_pixel(
+                        x,
+                        y,
+                        Rgba([
+                            acc[0].round().clamp(0.0, 255.0) as u8,
+                            acc[1].round().clamp(0.0, 255.0) as u8,
+                            acc[2].round().clamp(0.0, 255.0) as u8,
+                            a,
+                        ]),
+                    );
                 }
-                let a = src.get_pixel(x, y).0[3];
-                buf.put_pixel(
-                    x,
-                    y,
-                    Rgba([
-                        acc[0].round().clamp(0.0, 255.0) as u8,
-                        acc[1].round().clamp(0.0, 255.0) as u8,
-                        acc[2].round().clamp(0.0, 255.0) as u8,
-                        a,
-                    ]),
-                );
             }
         }
     })
@@ -864,7 +891,12 @@ fn apply_blur(image: &mut Image, params: &Params, limits: &SecurityLimits) {
 }
 
 // 11. Pixelate (`pixel` in 0..=1000)
-fn apply_pixelate(image: &mut Image, params: &Params, manager: &ImageManager) -> Result<(), GlideError> {
+fn apply_pixelate(
+    image: &mut Image,
+    params: &Params,
+    manager: &ImageManager,
+    preserve_animation: bool,
+) -> Result<(), GlideError> {
     let Some(raw) = params.get("pixel") else {
         return Ok(());
     };
@@ -879,7 +911,7 @@ fn apply_pixelate(image: &mut Image, params: &Params, manager: &ImageManager) ->
         return Ok(());
     }
 
-    transform_rgba_lossless(image, manager, |buf| {
+    transform_rgba_lossless(image, manager, preserve_animation, |buf| {
         let (w, h) = buf.dimensions();
         let mut by = 0;
         while by < h {
@@ -1130,13 +1162,16 @@ fn apply_border(
 
 // Lossless RGBA8 buffer round-trip through `laravel-rust-image-core` for pixel-level filters
 // (`Gamma`, `Sharpen`, `Pixelate`) not yet exposed directly on `laravel_rust_image_core::Image`.
-// Preserves all frames, delays, and loop counts on animated GIFs.
+// Preserves all frames, delays, and loop counts when `preserve_animation` is true (animated GIF
+// output), while keeping lossless 32-bit RGBA PNG round-trips for single-frame outputs so partial
+// alpha and full 24-bit color are never quantized.
 fn transform_rgba_lossless(
     image: &mut Image,
     manager: &ImageManager,
+    preserve_animation: bool,
     mut transform: impl FnMut(&mut RgbaImage),
 ) -> Result<(), GlideError> {
-    if image.is_animated() {
+    if preserve_animation && image.is_animated() {
         let encoded_gif = image.encode(Format::Gif, None)?;
         let decoder = GifDecoder::new(Cursor::new(encoded_gif.to_bytes()))
             .map_err(laravel_rust_image_core::Error::from)?;

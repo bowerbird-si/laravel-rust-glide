@@ -737,18 +737,69 @@ fn animated_gif_filters_preserve_frames_delays_and_loop_count() {
             (250, 1),
             "{param_key}={param_val}: frame 1 delay"
         );
-        // Both frames must remain distinct and transformed.
+        // Both frames must remain distinct and transformed for every covered filter.
         assert_ne!(
             frames[0].buffer().get_pixel(0, 0),
             frames[1].buffer().get_pixel(0, 0),
             "{param_key}={param_val}: frames must stay distinct"
         );
-        if param_key == "gam" {
-            // Gamma 2.0 brightens midtones in BOTH frames.
-            assert!(frames[0].buffer().get_pixel(0, 0).0[0] > 100);
-            assert!(frames[1].buffer().get_pixel(0, 0).0[1] > 130);
+        match param_key {
+            "gam" => {
+                // Gamma 2.0 brightens midtones in BOTH frames.
+                assert!(frames[0].buffer().get_pixel(0, 0).0[0] > 100);
+                assert!(frames[1].buffer().get_pixel(0, 0).0[1] > 130);
+            }
+            "sharp" => {
+                // Sharpening alters the high-contrast center pixel (4, 4) in BOTH frames.
+                assert_ne!(frames[0].buffer().get_pixel(4, 4).0, [220, 40, 40, 255]);
+                assert_ne!(frames[1].buffer().get_pixel(4, 4).0, [40, 200, 100, 255]);
+            }
+            "pixel" => {
+                // Pixelation averages the 4x4 block containing (4, 4) in BOTH frames so
+                // (4, 4) matches its block neighbor (5, 5).
+                assert_eq!(
+                    frames[0].buffer().get_pixel(4, 4),
+                    frames[0].buffer().get_pixel(5, 5)
+                );
+                assert_eq!(
+                    frames[1].buffer().get_pixel(4, 4),
+                    frames[1].buffer().get_pixel(5, 5)
+                );
+                assert_ne!(frames[0].buffer().get_pixel(4, 4).0, [220, 40, 40, 255]);
+                assert_ne!(frames[1].buffer().get_pixel(4, 4).0, [40, 200, 100, 255]);
+            }
+            _ => {}
         }
     }
+
+    // Converting an animated GIF with a transparent pixel to PNG via `pixel=4` must NOT
+    // round-trip through GIF quantization (partial alpha from block averaging is preserved).
+    let mut tf0 = RgbaImage::from_pixel(4, 4, Rgba([100, 150, 200, 255]));
+    tf0.put_pixel(0, 0, Rgba([0, 0, 0, 0]));
+    let tf1 = RgbaImage::from_pixel(4, 4, Rgba([200, 100, 50, 255]));
+    let mut alpha_gif = Vec::new();
+    {
+        let mut enc = GifEncoder::new(&mut alpha_gif);
+        enc.encode_frame(Frame::from_parts(tf0, 0, 0, Delay::from_numer_denom_ms(100, 1)))
+            .expect("f0");
+        enc.encode_frame(Frame::from_parts(tf1, 0, 0, Delay::from_numer_denom_ms(100, 1)))
+            .expect("f1");
+    }
+    let png_out = api
+        .run(
+            &alpha_gif,
+            &BTreeMap::from([
+                ("pixel".to_owned(), "4".to_owned()),
+                ("fm".to_owned(), "png".to_owned()),
+            ]),
+        )
+        .expect("pixelate gif to png");
+    let decoded_png = Image::read(png_out.to_bytes()).expect("decode png");
+    let alpha = decoded_png.pick_color(0, 0).expect("px").channels()[3];
+    assert!(
+        alpha > 0 && alpha < 255,
+        "expected partial alpha preserved on PNG output, got {alpha}"
+    );
 }
 
 #[test]

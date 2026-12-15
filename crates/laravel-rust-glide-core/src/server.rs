@@ -172,7 +172,13 @@ impl ServerConfig {
     /// validated against path traversal and absolute escapes.
     pub fn resolve_cache_path(&self, path: &str, params: &Params) -> Result<String, GlideError> {
         if let Some(resolver) = &self.cache_path_resolver {
-            let custom = resolver(path, params)?;
+            let mut custom = validate_cache_path(&resolver(path, params)?)?;
+            if let Some(ns) = &self.cache_namespace {
+                let clean_ns = sanitize_prefix(ns)?;
+                if !clean_ns.is_empty() {
+                    custom = format!("{clean_ns}/{custom}");
+                }
+            }
             return validate_cache_path(&custom);
         }
 

@@ -1,14 +1,14 @@
 //! Storage abstraction for source, cache, and watermark disks, with in-memory and capability-confined local implementations.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, OpenOptions};
 
 use crate::error::GlideError;
 use crate::path::sanitize_relative_path;
@@ -53,10 +53,13 @@ pub trait Storage: Send + Sync {
     /// deleting nested source subdirectories).
     fn delete_dir(&self, path: &str) -> Result<(), GlideError>;
 
-    /// Returns file metadata (size and optional last-modified timestamp).
-    fn metadata(&self, path: &str) -> Result<FileMetadata, GlideError> {
-        let data = self.read_bounded(path, usize::MAX)?;
-        Ok(FileMetadata::new(data.len() as u64, None))
+    /// Returns file metadata (size and optional last-modified timestamp) without reading the file
+    /// body. Backends that do not track metadata cheaply return an error and callers omit the
+    /// optional `Last-Modified` header.
+    fn metadata(&self, _path: &str) -> Result<FileMetadata, GlideError> {
+        Err(GlideError::Filesystem(
+            "metadata is not supported by this storage backend".to_owned(),
+        ))
     }
 }
 
@@ -276,15 +279,43 @@ impl Storage for LocalStorage {
                 .create_dir_all(parent)
                 .map_err(|err| map_cap_io_err(err, path, "Could not create directory for"))?;
         }
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_name = format!(".glide-tmp-{}-{seq}", std::process::id());
-        let tmp_rel = if parent.as_os_str().is_empty() {
-            PathBuf::from(&tmp_name)
-        } else {
-            parent.join(&tmp_name)
+
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+
+        let mut created: Option<(PathBuf, cap_std::fs::File)> = None;
+        for _ in 0..16 {
+            let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let tmp_name = format!(".glide-tmp-{}-{nanos:09x}-{seq}", std::process::id());
+            let tmp_rel = if parent.as_os_str().is_empty() {
+                PathBuf::from(&tmp_name)
+            } else {
+                parent.join(&tmp_name)
+            };
+            match self.dir.open_with(&tmp_rel, &opts) {
+                Ok(file) => {
+                    created = Some((tmp_rel, file));
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(map_cap_io_err(err, path, "Could not stage temporary file for"));
+                }
+            }
+        }
+
+        let Some((tmp_rel, mut file)) = created else {
+            return Err(GlideError::Filesystem(format!(
+                "Could not allocate unique temporary file for `{path}`"
+            )));
         };
 
-        if let Err(err) = self.dir.write(&tmp_rel, bytes) {
+        let write_res = file.write_all(bytes).and_then(|()| file.flush());
+        drop(file);
+        if let Err(err) = write_res {
             let _ = self.dir.remove_file(&tmp_rel);
             return Err(map_cap_io_err(err, path, "Could not write the image"));
         }

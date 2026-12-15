@@ -187,15 +187,19 @@ impl GlideController {
             return error_to_response(&err);
         }
 
-        // Fast-path conditional validation using the cached validator sidecar without reading or
-        // hashing the cached image body.
-        if let Some(inm) = if_none_match
-            && let Ok(Some((etag, last_modified))) = server.cached_validator(request_path, &params).await
-            && etag_matches(inm, &etag)
-        {
-            let expires = format_expires_one_year(SystemTime::now());
-            let lm = last_modified.map(format_http_date);
-            return not_modified_response(DEFAULT_CACHE_CONTROL, &expires, &etag, lm.as_deref());
+        // Fast-path conditional validation using the generation-bound validator sidecar without
+        // reading or hashing the cached image body. Parameter and output-size limits are enforced
+        // inside `cached_validator` before returning `304 Not Modified`.
+        if let Some(inm) = if_none_match {
+            match server.cached_validator(request_path, &params).await {
+                Ok(Some((etag, last_modified))) if etag_matches(inm, &etag) => {
+                    let expires = format_expires_one_year(SystemTime::now());
+                    let lm = last_modified.map(format_http_date);
+                    return not_modified_response(DEFAULT_CACHE_CONTROL, &expires, &etag, lm.as_deref());
+                }
+                Ok(_) => {}
+                Err(err) => return error_to_response(&err),
+            }
         }
 
         match server.get_image_response(request_path, &params).await {

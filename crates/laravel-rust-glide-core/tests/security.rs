@@ -461,3 +461,75 @@ fn cache_extensions_output_budget_decimal_precheck_and_query_limits() {
     let meta = FileMetadata::new(128, None);
     assert_eq!(meta.size, 128);
 }
+
+#[test]
+fn round2_hardening_custom_resolver_namespace_relative_base_webp_and_default_metadata() {
+    // 1. Custom cache_path_resolver still respects cache_namespace.
+    let mut cfg_a = ServerConfig::default();
+    cfg_a.cache_namespace = Some("tenant-a".to_owned());
+    cfg_a.cache_path_resolver = Some(Arc::new(|path, _| Ok(format!("custom/{path}"))));
+    let mut cfg_b = ServerConfig::default();
+    cfg_b.cache_namespace = Some("tenant-b".to_owned());
+    cfg_b.cache_path_resolver = Some(Arc::new(|path, _| Ok(format!("custom/{path}"))));
+    let ka = cfg_a.resolve_cache_path("cat.png", &Params::new()).expect("ka");
+    let kb = cfg_b.resolve_cache_path("cat.png", &Params::new()).expect("kb");
+    assert_eq!(ka, "tenant-a/custom/cat.png");
+    assert_eq!(kb, "tenant-b/custom/cat.png");
+
+    // 2. Relative base_url with spaces is percent-encoded consistently before signing.
+    let rel_builder = UrlBuilderFactory::create("/image proxy", Some("base-space-key")).expect("rel builder");
+    let signed = rel_builder
+        .get_url("summer photo.jpg", &params_from([("w", "80")]))
+        .expect("signed url");
+    assert!(signed.starts_with("/image%20proxy/summer%20photo.jpg?"));
+    let (path, query) = signed.split_once('?').expect("query");
+    let parsed = parse_query_string(Some(query), &SecurityLimits::default()).expect("parse");
+    Signature::new("base-space-key")
+        .expect("sig")
+        .validate_request(path, &parsed)
+        .expect("relative base with spaces verifies");
+
+    // 3. Malformed WebP with absurd declared EXIF chunk length fails cleanly without giant allocation.
+    let mut crafted_webp = Vec::new();
+    crafted_webp.extend_from_slice(b"RIFF");
+    crafted_webp.extend_from_slice(&44u32.to_le_bytes());
+    crafted_webp.extend_from_slice(b"WEBP");
+    // VP8X chunk (10 bytes payload, EXIF flag bit 3 = 0x08, 16x16 canvas).
+    crafted_webp.extend_from_slice(b"VP8X");
+    crafted_webp.extend_from_slice(&10u32.to_le_bytes());
+    crafted_webp.extend_from_slice(&[0x08, 0, 0, 0, 15, 0, 0, 15, 0, 0]);
+    // EXIF chunk claiming 0x7FFF_FF00 bytes while actual payload is 4 bytes.
+    crafted_webp.extend_from_slice(b"EXIF");
+    crafted_webp.extend_from_slice(&0x7FFF_FF00u32.to_le_bytes());
+    crafted_webp.extend_from_slice(b"MM\x00*");
+    assert!(Api::default().run(&crafted_webp, &Params::new()).is_err());
+
+    // 4. Default Storage::metadata does NOT invoke read_bounded with usize::MAX.
+    struct NoMetaStorage(MemoryStorage);
+    impl laravel_rust_glide_core::Storage for NoMetaStorage {
+        fn exists(&self, path: &str) -> Result<bool, GlideError> {
+            self.0.exists(path)
+        }
+        fn read_bounded(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, GlideError> {
+            assert!(max_bytes <= 1024 * 1024, "unexpected unbounded read {max_bytes}");
+            self.0.read_bounded(path, max_bytes)
+        }
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), GlideError> {
+            self.0.write(path, bytes)
+        }
+        fn delete_dir(&self, path: &str) -> Result<(), GlideError> {
+            self.0.delete_dir(path)
+        }
+    }
+
+    let source = MemoryStorage::new();
+    let png = Image::create(8, 8).expect("img").to_png().expect("png");
+    source.insert("tiny.png", png.into_bytes()).expect("insert");
+    let mut cfg = ServerConfig::default();
+    cfg.limits.max_output_bytes = 64 * 1024;
+    let server = Server::new(source, NoMetaStorage(MemoryStorage::new()), cfg);
+    let resp = server
+        .get_image_response("tiny.png", &params_from([("fm", "png")]))
+        .expect("response without unbounded metadata read");
+    assert!(resp.last_modified.is_none());
+}

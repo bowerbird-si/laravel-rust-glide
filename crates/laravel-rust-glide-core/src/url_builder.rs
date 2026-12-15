@@ -209,12 +209,12 @@ fn build_safe_url_parts(
         return Ok((origin, url_path));
     }
 
-    // Relative base path (for example `"/img"` or `"img"`).
+    // Relative base path (for example `"/img"` or `"/image proxy"`).
     if base_url.contains('?') || base_url.contains('#') {
         return Err(GlideError::InvalidBaseUrl);
     }
-    let clean_base = sanitize_relative_path(base_url.trim_matches('/'), false)?;
-    Ok((String::new(), format!("/{clean_base}/{encoded_rel}")))
+    let encoded_base = sanitize_and_encode_url_path(base_url)?;
+    Ok((String::new(), format!("/{encoded_base}/{encoded_rel}")))
 }
 
 /// Factory corresponding to PHP `League\Glide\Urls\UrlBuilderFactory`.
