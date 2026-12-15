@@ -1,0 +1,24 @@
+{
+  "cases": [
+    { "id": "sig-generate-basic", "fn": "sig_generate", "key": "example", "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "sig-generate-leading-slash", "fn": "sig_generate", "key": "example", "path": "/image.jpg", "params": { "w": "100" } },
+    { "id": "sig-generate-sorted-params", "fn": "sig_generate", "key": "example", "path": "dir/photo.png", "params": { "h": "200", "w": "100", "fit": "crop" } },
+    { "id": "sig-generate-ignores-existing-s", "fn": "sig_generate", "key": "example", "path": "image.jpg", "params": { "w": "100", "s": "existing" } },
+    { "id": "sig-generate-empty-params", "fn": "sig_generate", "key": "example", "path": "image.jpg", "params": {} },
+    { "id": "sig-generate-special-chars", "fn": "sig_generate", "key": "example-sign-key", "path": "folder/my image.jpg", "params": { "border": "10,ff0000,expand", "crop": "100,100,0,0" } },
+    { "id": "sig-add-signature", "fn": "sig_add", "key": "example", "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "sig-validate-valid", "fn": "sig_validate", "key": "example", "path": "image.jpg", "params": { "w": "100", "s": "9978a40f1fc75fa64ac92ea9baf16ff3" } },
+    { "id": "sig-validate-leading-slash", "fn": "sig_validate", "key": "example", "path": "/image.jpg", "params": { "w": "100", "s": "9978a40f1fc75fa64ac92ea9baf16ff3" } },
+    { "id": "sig-validate-missing", "fn": "sig_validate", "key": "example", "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "sig-validate-invalid", "fn": "sig_validate", "key": "example", "path": "image.jpg", "params": { "w": "100", "s": "invalid" } },
+    { "id": "url-absolute", "fn": "url_build", "base_url": "http://example.com", "sign_key": null, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "url-https-with-prefix", "fn": "url_build", "base_url": "https://example.com/img/", "sign_key": null, "path": "/cats/tabby.jpg", "params": { "w": "200", "h": "150" } },
+    { "id": "url-no-domain", "fn": "url_build", "base_url": "", "sign_key": null, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "url-domain-and-port", "fn": "url_build", "base_url": "http://localhost:8000", "sign_key": null, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "url-protocol-relative", "fn": "url_build", "base_url": "//localhost:8000", "sign_key": null, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "url-empty-params", "fn": "url_build", "base_url": "https://example.test", "sign_key": null, "path": "image.jpg", "params": {} },
+    { "id": "url-signed", "fn": "url_build", "base_url": "http://example.com", "sign_key": "example-sign-key", "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "url-signed-with-base-path", "fn": "url_build", "base_url": "https://example.test/images", "sign_key": "example-sign-key", "path": "sub/photo.jpg", "params": { "w": "300", "fm": "webp" } },
+    { "id": "url-invalid-base", "fn": "url_build", "base_url": ":80", "sign_key": null, "path": "image.jpg", "params": {} }
+  ]
+}

@@ -5,7 +5,7 @@ schema = 1
 [upstream]
 package = "league/glide"
 version = "4.2.1"
-commit = "1a30fd6d47e9987474d6f928102142c30737eb07"     # the full commit SHA of that release
+commit = "1a30fd6d47e9987474d6f928102142c30737eb07"
 license = "MIT"
 url = "https://github.com/thephpleague/glide"
 
@@ -18,24 +18,297 @@ php = "8.4"
 "league/glide" = "4.2.1"
 
 [regenerate]
-setup = "install-php-extensions @composer >/dev/null"
+setup = "install-php-extensions gd exif @composer >/dev/null"
 command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 153
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# --- Manipulators ---
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of league/glide"
+id = "manipulator.orientation"
+upstream = "Manipulators\\Orientation (or: auto, 0, 90, 180, 270)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.crop"
+upstream = "Manipulators\\Crop (crop=w,h,x,y with boundary clamping)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.contain"
+upstream = "Manipulators\\Size (w, h, fit=contain)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.max"
+upstream = "Manipulators\\Size (fit=max)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.fill"
+upstream = "Manipulators\\Size (fit=fill)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.fill-max"
+upstream = "Manipulators\\Size (fit=fill-max)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.stretch"
+upstream = "Manipulators\\Size (fit=stretch)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.cover"
+upstream = "Manipulators\\Size (fit=cover|crop and 9 anchor positions)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.crop-focal"
+upstream = "Manipulators\\Size (fit=crop-x-y[-zoom] focal point crop)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.dpr"
+upstream = "Manipulators\\Size (dpr device pixel ratio scaling)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.size.max-image-size"
+upstream = "Manipulators\\Size (max_image_size area cap)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.brightness"
+upstream = "Manipulators\\Brightness (bri)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.contrast"
+upstream = "Manipulators\\Contrast (con)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.gamma"
+upstream = "Manipulators\\Gamma (gam)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.sharpen"
+upstream = "Manipulators\\Sharpen (sharp)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.filter.greyscale"
+upstream = "Manipulators\\Filter (filt=greyscale)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.filter.sepia"
+upstream = "Manipulators\\Filter (filt=sepia)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.flip"
+upstream = "Manipulators\\Flip (flip=h|v|both)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.blur"
+upstream = "Manipulators\\Blur (blur)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.pixelate"
+upstream = "Manipulators\\Pixelate (pixel)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.watermark"
+upstream = "Manipulators\\Watermark (mark, markw, markh, markx, marky, markpad, markfit, markpos, markalpha)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.background"
+upstream = "Manipulators\\Background (bg)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.border.overlay"
+upstream = "Manipulators\\Border (border=<w>,<color>,overlay)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.border.shrink"
+upstream = "Manipulators\\Border (border=<w>,<color>,shrink)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "manipulator.border.expand"
+upstream = "Manipulators\\Border (border=<w>,<color>,expand)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "helper.color"
+upstream = "Manipulators\\Helpers\\Color (named, 3/4/6/8-digit hex/ARGB)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "helper.dimension"
+upstream = "Manipulators\\Helpers\\Dimension (pixels with dpr, relative w/h)"
+status = "planned"
+core = true
+
+# --- API, Decoder and Encoder ---
+
+[[ability]]
+id = "api.pipeline"
+upstream = "Api\\Api (run pipeline ordering and getApiParams)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "api.encoder.format"
+upstream = "Api\\Encoder (fm format selection, source fallback, validation)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "api.encoder.quality"
+upstream = "Api\\Encoder (q quality 0..100, default 85)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "api.encoder.unsupported-formats"
+upstream = "Api\\Encoder (tiff, heic, jxl formats)"
+status = "diverged"
+core = false
+reason = "Built on laravel-rust-image-core, which encodes JPEG, PNG, GIF, WebP, BMP, and optional AVIF; TIFF, HEIC, and JXL are rejected with Error::UnsupportedFormat."
+
+[[ability]]
+id = "api.encoder.progressive-interlace"
+upstream = "Api\\Encoder (pjpg progressive scan / interlace option)"
+status = "diverged"
+core = false
+reason = "fm=pjpg produces standard baseline JPEG (image/jpeg, .jpg cache extension) because the pure-Rust JPEG encoder in laravel-rust-image-core outputs baseline JPEG."
+
+[[ability]]
+id = "api.decoder.shrink-on-load"
+upstream = "Api\\Decoder (JPEG shrink-on-load optimization)"
+status = "diverged"
+core = false
+reason = "Decodes through laravel-rust-image-core with strict pre-decode dimension, pixel, and byte-size limits without native libjpeg/Imagick FFI."
+
+# --- Server and Caching ---
+
+[[ability]]
+id = "server.source-path"
+upstream = "Server::getSourcePath (base_url, source_path_prefix, percent-decoding)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.cache-path"
+upstream = "Server::getCachePath (xxh3 key, folder grouping, prefix, extensions, custom callable)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.params-merge"
+upstream = "Server::getAllParams (defaults, comma-separated presets, param filtering)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.make-image"
+upstream = "Server::makeImage (cache hit/miss orchestration)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.cache-management"
+upstream = "Server::sourceFileExists, cacheFileExists, deleteCache"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.response"
+upstream = "Server::getImageResponse / PsrResponseFactory / outputImage (HTTP headers)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.base64"
+upstream = "Server::getImageAsBase64 (data URI encoding)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "server.temp-dir"
+upstream = "Server::setTempDir / getTempDir (EXIF temp directory)"
+status = "diverged"
+core = false
+reason = "Pure-Rust EXIF orientation decoding operates directly in memory and needs no temporary directory on disk."
+
+[[ability]]
+id = "server.factory"
+upstream = "ServerFactory::create (config-driven server builder)"
+status = "planned"
+core = true
+
+# --- Signatures and URL Builder ---
+
+[[ability]]
+id = "signature.hmac"
+upstream = "Signatures\\Signature / SignatureFactory (URL signing and verification)"
+status = "diverged"
+core = true
+reason = "Signs URLs with HMAC-SHA256 and verifies every signature in constant time by default; an opt-in legacy MD5 mode is also provided with constant-time verification for existing Glide URLs."
+
+[[ability]]
+id = "signature.legacy-md5"
+upstream = "Signatures\\Signature (Glide 4.x MD5 URL signature format)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "url-builder.get-url"
+upstream = "Urls\\UrlBuilder / UrlBuilderFactory (base URL, ports, protocol-relative, signing)"
 status = "planned"
 core = true

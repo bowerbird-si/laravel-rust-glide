@@ -1,0 +1,152 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "extensions": {
+            "gd": "2.3.3",
+            "exif": "8.5.12"
+        },
+        "packages": {
+            "intervention/gif": "5.0.3",
+            "intervention/image": "4.4.3",
+            "league/flysystem": "3.36.0",
+            "league/flysystem-local": "3.35.3",
+            "league/glide": "4.2.1",
+            "league/mime-type-detection": "1.17.0",
+            "nyholm/psr7": "1.8.3",
+            "psr/http-factory": "1.1.0",
+            "psr/http-message": "2.0"
+        }
+    },
+    "group": "helpers",
+    "cases": [
+        {
+            "id": "color-named-black",
+            "out": "rgba(0, 0, 0, 1)"
+        },
+        {
+            "id": "color-named-rebeccapurple",
+            "out": "rgba(102, 51, 153, 1)"
+        },
+        {
+            "id": "color-named-case-insensitive",
+            "out": "rgba(255, 0, 0, 1)"
+        },
+        {
+            "id": "color-short-rgb-000",
+            "out": "rgba(0, 0, 0, 1)"
+        },
+        {
+            "id": "color-short-rgb-fff",
+            "out": "rgba(255, 255, 255, 1)"
+        },
+        {
+            "id": "color-short-rgb-f00",
+            "out": "rgba(240, 15, 0, 1)"
+        },
+        {
+            "id": "color-short-rgb-123",
+            "out": "rgba(18, 49, 35, 1)"
+        },
+        {
+            "id": "color-short-argb-5000",
+            "out": "rgba(0, 0, 0, 0.5)"
+        },
+        {
+            "id": "color-short-argb-0fff",
+            "out": "rgba(255, 255, 255, 0)"
+        },
+        {
+            "id": "color-short-argb-9abc",
+            "out": "rgba(171, 202, 188, 0.9)"
+        },
+        {
+            "id": "color-long-rgb-000000",
+            "out": "rgba(0, 0, 0, 1)"
+        },
+        {
+            "id": "color-long-rgb-ff8040",
+            "out": "rgba(255, 128, 64, 1)"
+        },
+        {
+            "id": "color-long-rgb-upper",
+            "out": "rgba(171, 205, 239, 1)"
+        },
+        {
+            "id": "color-long-argb-50000000",
+            "out": "rgba(0, 0, 0, 0.5)"
+        },
+        {
+            "id": "color-long-argb-25ff8040",
+            "out": "rgba(255, 128, 64, 0.25)"
+        },
+        {
+            "id": "color-long-argb-00ffffff",
+            "out": "rgba(255, 255, 255, 0)"
+        },
+        {
+            "id": "color-long-argb-99112233",
+            "out": "rgba(17, 34, 51, 0.99)"
+        },
+        {
+            "id": "color-invalid-unknown",
+            "out": "rgba(255, 255, 255, 0)"
+        },
+        {
+            "id": "color-invalid-hash",
+            "out": "rgba(255, 255, 255, 0)"
+        },
+        {
+            "id": "color-invalid-empty",
+            "out": "rgba(255, 255, 255, 0)"
+        },
+        {
+            "id": "dim-px-100-dpr1",
+            "out": 100
+        },
+        {
+            "id": "dim-px-10.5-dpr2",
+            "out": 21
+        },
+        {
+            "id": "dim-rel-0w",
+            "out": 0
+        },
+        {
+            "id": "dim-rel-25w",
+            "out": 50
+        },
+        {
+            "id": "dim-rel-100w",
+            "out": 200
+        },
+        {
+            "id": "dim-rel-50h",
+            "out": 50
+        },
+        {
+            "id": "dim-rel-100h",
+            "out": 100
+        },
+        {
+            "id": "dim-invalid-zero",
+            "out": null
+        },
+        {
+            "id": "dim-invalid-neg",
+            "out": null
+        },
+        {
+            "id": "dim-invalid-101w",
+            "out": null
+        },
+        {
+            "id": "dim-invalid-101h",
+            "out": null
+        },
+        {
+            "id": "dim-invalid-text",
+            "out": null
+        }
+    ]
+}

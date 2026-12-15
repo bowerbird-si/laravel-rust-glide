@@ -1,0 +1,30 @@
+{
+  "cases": [
+    { "id": "source-path-plain", "fn": "source_path", "config": {}, "path": "image.jpg" },
+    { "id": "source-path-slashes", "fn": "source_path", "config": {}, "path": "/dir/image.jpg/" },
+    { "id": "source-path-base-url", "fn": "source_path", "config": { "base_url": "img/" }, "path": "img/image.jpg" },
+    { "id": "source-path-base-url-no-false-prefix", "fn": "source_path", "config": { "base_url": "img/" }, "path": "imgur.jpg" },
+    { "id": "source-path-prefix", "fn": "source_path", "config": { "source_path_prefix": "uploads/" }, "path": "image.jpg" },
+    { "id": "source-path-base-and-prefix", "fn": "source_path", "config": { "base_url": "media/", "source_path_prefix": "src/" }, "path": "/media/cats/cat.png" },
+    { "id": "source-path-percent-decoded", "fn": "source_path", "config": {}, "path": "an%20image.jpg" },
+    { "id": "source-path-empty-error", "fn": "source_path", "config": {}, "path": "" },
+    { "id": "source-path-only-base-url-error", "fn": "source_path", "config": { "base_url": "img" }, "path": "/img/" },
+    { "id": "cache-path-default", "fn": "cache_path", "config": {}, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "cache-path-param-order-invariant", "fn": "cache_path", "config": {}, "path": "image.jpg", "params": { "h": "200", "w": "100" } },
+    { "id": "cache-path-strips-s-and-p", "fn": "cache_path", "config": { "presets": { "thumb": { "w": "100" } } }, "path": "image.jpg", "params": { "p": "thumb", "s": "deadbeef" } },
+    { "id": "cache-path-flat", "fn": "cache_path", "config": { "group_cache_in_folders": false }, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "cache-path-prefix", "fn": "cache_path", "config": { "cache_path_prefix": "cache/" }, "path": "image.jpg", "params": { "w": "100" } },
+    { "id": "cache-path-with-source-ext", "fn": "cache_path", "config": { "cache_with_file_extensions": true }, "path": "image.png", "params": { "w": "100" } },
+    { "id": "cache-path-with-fm-ext", "fn": "cache_path", "config": { "cache_with_file_extensions": true }, "path": "image.png", "params": { "w": "100", "fm": "webp" } },
+    { "id": "cache-path-with-pjpg-ext", "fn": "cache_path", "config": { "cache_with_file_extensions": true }, "path": "image.png", "params": { "w": "100", "fm": "pjpg" } },
+    { "id": "cache-path-with-source-prefix", "fn": "cache_path", "config": { "source_path_prefix": "src/" }, "path": "dir/image.jpg", "params": { "w": "100" } },
+    { "id": "params-defaults-only", "fn": "all_params", "config": { "defaults": { "fm": "webp", "q": "80" } }, "params": {} },
+    { "id": "params-preset-override", "fn": "all_params", "config": { "defaults": { "q": "80" }, "presets": { "small": { "w": "100", "q": "70" }, "gray": { "filt": "greyscale" } } }, "params": { "p": "small,gray", "w": "200" } },
+    { "id": "params-filters-unknown", "fn": "all_params", "config": {}, "params": { "w": "100", "unknown": "evil", "interlace": "true" } },
+    { "id": "server-make-and-cache-lifecycle", "fn": "server_lifecycle", "source": "quadrants-png", "path": "quadrants.png", "params": { "w": "20", "fm": "png" } },
+    { "id": "server-delete-cache-flat-error", "fn": "delete_cache_flat_error", "path": "quadrants.png" },
+    { "id": "server-base64", "fn": "server_base64", "source": "quadrants-png", "path": "quadrants.png", "params": { "w": "20", "fm": "png" } },
+    { "id": "server-psr-response", "fn": "server_response", "source": "quadrants-png", "path": "quadrants.png", "params": { "w": "20", "fm": "png" } },
+    { "id": "server-missing-source-error", "fn": "server_missing_source", "path": "does-not-exist.png", "params": { "w": "20" } }
+  ]
+}

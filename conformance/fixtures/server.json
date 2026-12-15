@@ -1,0 +1,307 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "extensions": {
+            "gd": "2.3.3",
+            "exif": "8.5.12"
+        },
+        "packages": {
+            "intervention/gif": "5.0.3",
+            "intervention/image": "4.4.3",
+            "league/flysystem": "3.36.0",
+            "league/flysystem-local": "3.35.3",
+            "league/glide": "4.2.1",
+            "league/mime-type-detection": "1.17.0",
+            "nyholm/psr7": "1.8.3",
+            "psr/http-factory": "1.1.0",
+            "psr/http-message": "2.0"
+        }
+    },
+    "group": "server",
+    "cases": [
+        {
+            "id": "source-path-plain",
+            "out": {
+                "path": "image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-slashes",
+            "out": {
+                "path": "dir/image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-base-url",
+            "out": {
+                "path": "image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-base-url-no-false-prefix",
+            "out": {
+                "path": "imgur.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-prefix",
+            "out": {
+                "path": "uploads/image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-base-and-prefix",
+            "out": {
+                "path": "src/cats/cat.png",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-percent-decoded",
+            "out": {
+                "path": "an image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "source-path-empty-error",
+            "out": {
+                "path": null,
+                "error": "Image path missing."
+            }
+        },
+        {
+            "id": "source-path-only-base-url-error",
+            "out": {
+                "path": "img",
+                "error": null
+            }
+        },
+        {
+            "id": "cache-path-default",
+            "out": "image.jpg/382a458ecb704818"
+        },
+        {
+            "id": "cache-path-param-order-invariant",
+            "out": "image.jpg/18520deb6eac5692"
+        },
+        {
+            "id": "cache-path-strips-s-and-p",
+            "out": "image.jpg/382a458ecb704818"
+        },
+        {
+            "id": "cache-path-flat",
+            "out": "382a458ecb704818"
+        },
+        {
+            "id": "cache-path-prefix",
+            "out": "cache/image.jpg/382a458ecb704818"
+        },
+        {
+            "id": "cache-path-with-source-ext",
+            "out": "image.png/89c374ddb2dfa8c9.png"
+        },
+        {
+            "id": "cache-path-with-fm-ext",
+            "out": "image.png/4550caa0daedd75a.webp"
+        },
+        {
+            "id": "cache-path-with-pjpg-ext",
+            "out": "image.png/128e67aaae378379.jpg"
+        },
+        {
+            "id": "cache-path-with-source-prefix",
+            "out": "dir/image.jpg/35b8d60400ab1043"
+        },
+        {
+            "id": "params-defaults-only",
+            "out": {
+                "fm": "webp",
+                "q": "80"
+            }
+        },
+        {
+            "id": "params-preset-override",
+            "out": {
+                "filt": "greyscale",
+                "p": "small,gray",
+                "q": "70",
+                "w": "200"
+            }
+        },
+        {
+            "id": "params-filters-unknown",
+            "out": {
+                "w": "100"
+            }
+        },
+        {
+            "id": "server-make-and-cache-lifecycle",
+            "out": {
+                "source_exists": true,
+                "cached_before": false,
+                "cached_after": true,
+                "same_cache_path": true,
+                "cache_path": "quadrants.png/8433c77e8659bfe8",
+                "deleted": true,
+                "cached_after_delete": false
+            }
+        },
+        {
+            "id": "server-delete-cache-flat-error",
+            "out": {
+                "error": "Deleting cached image manipulations is not possible when grouping cache into folders is disabled."
+            }
+        },
+        {
+            "id": "server-base64",
+            "out": {
+                "prefix": "data:image/png;base64,",
+                "facts": {
+                    "width": 20,
+                    "height": 10,
+                    "mime": "image/png",
+                    "samples": [
+                        [
+                            220,
+                            40,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            200,
+                            40,
+                            255
+                        ],
+                        [
+                            220,
+                            40,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            200,
+                            40,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            40,
+                            220,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            40,
+                            220,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ]
+                    ]
+                }
+            }
+        },
+        {
+            "id": "server-psr-response",
+            "out": {
+                "status": 200,
+                "content_type": "image/png",
+                "content_length_matches": true,
+                "cache_control": "max-age=31536000, public",
+                "expires_valid_gmt": true,
+                "facts": {
+                    "width": 20,
+                    "height": 10,
+                    "mime": "image/png",
+                    "samples": [
+                        [
+                            220,
+                            40,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            200,
+                            40,
+                            255
+                        ],
+                        [
+                            220,
+                            40,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            200,
+                            40,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            40,
+                            220,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ],
+                        [
+                            40,
+                            40,
+                            220,
+                            255
+                        ],
+                        [
+                            220,
+                            220,
+                            40,
+                            255
+                        ]
+                    ]
+                }
+            }
+        },
+        {
+            "id": "server-missing-source-error",
+            "out": {
+                "error": "Could not find the image `does-not-exist.png`."
+            }
+        }
+    ]
+}

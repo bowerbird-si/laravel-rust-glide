@@ -1,0 +1,146 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "extensions": {
+            "gd": "2.3.3",
+            "exif": "8.5.12"
+        },
+        "packages": {
+            "intervention/gif": "5.0.3",
+            "intervention/image": "4.4.3",
+            "league/flysystem": "3.36.0",
+            "league/flysystem-local": "3.35.3",
+            "league/glide": "4.2.1",
+            "league/mime-type-detection": "1.17.0",
+            "nyholm/psr7": "1.8.3",
+            "psr/http-factory": "1.1.0",
+            "psr/http-message": "2.0"
+        }
+    },
+    "group": "signatures",
+    "cases": [
+        {
+            "id": "sig-generate-basic",
+            "out": "9978a40f1fc75fa64ac92ea9baf16ff3"
+        },
+        {
+            "id": "sig-generate-leading-slash",
+            "out": "9978a40f1fc75fa64ac92ea9baf16ff3"
+        },
+        {
+            "id": "sig-generate-sorted-params",
+            "out": "27eae78cba6dd00b0424435f31d08b5a"
+        },
+        {
+            "id": "sig-generate-ignores-existing-s",
+            "out": "9978a40f1fc75fa64ac92ea9baf16ff3"
+        },
+        {
+            "id": "sig-generate-empty-params",
+            "out": "0e7aaeb5552fc6135b47fba6377d2a2e"
+        },
+        {
+            "id": "sig-generate-special-chars",
+            "out": "58dd6a6246bbca563e79038d606e2bcf"
+        },
+        {
+            "id": "sig-add-signature",
+            "out": {
+                "w": "100",
+                "s": "9978a40f1fc75fa64ac92ea9baf16ff3"
+            }
+        },
+        {
+            "id": "sig-validate-valid",
+            "out": {
+                "valid": true,
+                "error": null
+            }
+        },
+        {
+            "id": "sig-validate-leading-slash",
+            "out": {
+                "valid": true,
+                "error": null
+            }
+        },
+        {
+            "id": "sig-validate-missing",
+            "out": {
+                "valid": false,
+                "error": "Signature is missing."
+            }
+        },
+        {
+            "id": "sig-validate-invalid",
+            "out": {
+                "valid": false,
+                "error": "Signature is not valid."
+            }
+        },
+        {
+            "id": "url-absolute",
+            "out": {
+                "url": "http://example.com/image.jpg?w=100",
+                "error": null
+            }
+        },
+        {
+            "id": "url-https-with-prefix",
+            "out": {
+                "url": "https://example.com/img/cats/tabby.jpg?w=200&h=150",
+                "error": null
+            }
+        },
+        {
+            "id": "url-no-domain",
+            "out": {
+                "url": "/image.jpg?w=100",
+                "error": null
+            }
+        },
+        {
+            "id": "url-domain-and-port",
+            "out": {
+                "url": "http://localhost:8000/image.jpg?w=100",
+                "error": null
+            }
+        },
+        {
+            "id": "url-protocol-relative",
+            "out": {
+                "url": "//localhost:8000/image.jpg?w=100",
+                "error": null
+            }
+        },
+        {
+            "id": "url-empty-params",
+            "out": {
+                "url": "https://example.test/image.jpg",
+                "error": null
+            }
+        },
+        {
+            "id": "url-signed",
+            "out": {
+                "url": "http://example.com/image.jpg?w=100&s=e1b69d4b79ecf33283128819fd008906",
+                "error": null
+            }
+        },
+        {
+            "id": "url-signed-with-base-path",
+            "out": {
+                "url": "https://example.test/images/sub/photo.jpg?w=300&fm=webp&s=6dfba78ad1cdb2940ca3df0f6281843a",
+                "error": null
+            }
+        },
+        {
+            "id": "url-invalid-base",
+            "out": {
+                "url": null,
+                "error": "Not a valid path."
+            }
+        }
+    ]
+}
