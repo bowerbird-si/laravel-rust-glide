@@ -5,7 +5,7 @@ Install laravel-rust-glide, register its service provider and route, configure y
 ## Prerequisites
 
 - Rust 1.99 or newer (edition 2024)
-- A Laravel for Rust 0.3 application with configured storage disks
+- A Laravel for Rust 0.4 application with configured storage disks
 
 ## Installation
 
@@ -19,7 +19,7 @@ Enable the optional `avif` feature if you want AVIF encoding:
 
 ```toml
 [dependencies]
-laravel-rust-glide = { version = "0.1", features = ["avif"] }
+laravel-rust-glide = { version = "0.2", features = ["avif"] }
 ```
 
 If you want the framework-free server, manipulators, and URL signer without Laravel for Rust, depend on `laravel-rust-glide-core` directly.

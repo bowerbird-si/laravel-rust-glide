@@ -12,7 +12,7 @@ It serves resized, cropped, filtered, watermarked, and re-encoded images from co
 
 ```toml
 [dependencies]
-laravel-rust-glide = "0.1"
+laravel-rust-glide = "0.2"
 ```
 
 ```rust
@@ -89,7 +89,7 @@ See the [guide](docs/index.md).
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-glide` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
+| `laravel-rust-glide` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
 | `laravel-rust-glide-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
