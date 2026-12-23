@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -18,8 +18,8 @@ cap-std = "4"
 futures-util = { version = "0.3", default-features = false }
 hmac = "0.13"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
-laravel-rust = { version = "0.4", default-features = false }
-laravel-rust-image-core = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
+laravel-rust-image-core = { version = "0.5", default-features = false }
 md-5 = "0.11"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }

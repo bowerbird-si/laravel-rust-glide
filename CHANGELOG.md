@@ -7,6 +7,44 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Requires `laravel-rust` 0.5 (was 0.4) and `laravel-rust-image-core` 0.5 (was 0.3).
+
+### Changed
+
+- **Breaking:** requires `laravel-rust` 0.5 (was 0.4) and `laravel-rust-image-core` 0.5 (was 0.3).
+
+### Added
+
+- A Discord community badge, a "Questions and help" contact in the issue chooser and `SUPPORT.md`.
+
+### Fixed
+
+- The install commands and requirement lines in the README and the guides name the current versions.
+
+### Migration from 0.2
+
+Update both dependencies if you use the Laravel adapter.
+
+Before:
+
+```toml
+[dependencies]
+laravel-rust = "0.4"
+laravel-rust-glide = "0.2"
+```
+
+After:
+
+```toml
+[dependencies]
+laravel-rust = "0.5"
+laravel-rust-glide = "0.3"
+```
+
+If you use only `laravel-rust-glide-core`, update it to `"0.3"`. The core crate remains independent of Laravel; its `laravel-rust-image-core` dependency moved from 0.3 to 0.5, with the same API.
+
 ## [0.2.0] - 2026-12-17
 
 Requires `laravel-rust` 0.4 (was 0.3).

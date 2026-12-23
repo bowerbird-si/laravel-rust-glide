@@ -22,7 +22,7 @@ avif = ["laravel-rust-glide-core/avif"]
 base64.workspace = true
 futures-util.workspace = true
 laravel-rust.workspace = true
-laravel-rust-glide-core = { version = "0.2.0", path = "../laravel-rust-glide-core" }
+laravel-rust-glide-core = { version = "0.3.0", path = "../laravel-rust-glide-core" }
 tokio = { workspace = true, features = ["rt", "sync"] }
 url.workspace = true
 xxhash-rust.workspace = true
