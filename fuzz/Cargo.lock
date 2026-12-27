@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-glide-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "cap-std",
@@ -478,9 +478,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-image-core"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66979ccc76ffc056a9319f7540f94664eee6c5422fe7593203c097bb0f44c353"
+checksum = "17b01f42644aade871cd00d06a535f835a72da80ec3097f3afbaa057b5934c7d"
 dependencies = [
  "base64",
  "image",
